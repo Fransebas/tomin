@@ -6,7 +6,9 @@
     "antlr": "java -jar antlr-4.13.2-complete.jar -Dlanguage=TypeScript -visitor -o ./src/generated PortfolioScript.g4",
     "clean": "rm -rf ./src/generated",
     "start": "tsx src/main.ts",
-    "test": "tsx src/test.ts"
+    "playground": "tsx src/playground.ts",
+    "test": "vitest run",
+    "test:watch": "vitest"
   },
   "dependencies": {
     "antlr4": "^4.13.2"
