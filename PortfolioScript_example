@@ -1,0 +1,33 @@
+
+// This is a function call example. There must be a space for the first arugment, for the rest we just need a comma, spaces are optional.
+add_inner VOO , 100% 
+// This is an alternative syntax. Very common functions like add and add_inner are substitured to ++ and + respectively.
+++VOO 100%
+
+// These two are also equivalent.
+add +GPRO, 2%
++GPRO, 2%
+
+
+
+// We can also sue parenthesis for functions if we wanted.
+sub (TESLA , ALL%)
+-TESLA, ALL%
+
+add COIN , LEFT%
+
+normalize 80%
+
+print 
+
+print LEFT%
+
+add PLTR , PLTR.REV / $TOTAL.REV
+
+$CURRERNT_REV = $TOTAL.REV
+
+for $STOCK in inner( QQQ ):
+    if $STOCK.REV > $CURRERNT_REV:
+        print "Stock: " + $STOCK.NAME + " has revenue: " + $STOCK.REV
+    print $STOCK
+end

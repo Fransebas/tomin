@@ -1,0 +1,20 @@
+{
+  "name": "etfMaker",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "antlr": "java -jar antlr-4.13.2-complete.jar -Dlanguage=TypeScript -visitor -o ./src/generated PortfolioScript.g4",
+    "clean": "rm -rf ./src/generated",
+    "start": "tsx src/main.ts",
+    "test": "tsx src/test.ts"
+  },
+  "dependencies": {
+    "antlr4": "^4.13.2"
+  },
+  "devDependencies": {
+    "@types/node": "^26.0.1",
+    "tsx": "^4.22.4",
+    "typescript": "^6.0.3",
+    "vitest": "^4.1.9"
+  }
+}
