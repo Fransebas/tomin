@@ -3,7 +3,11 @@ import PortfolioScriptLexer from "./generated/PortfolioScriptLexer.js";
 import PortfolioScriptParser from "./generated/PortfolioScriptParser.js";
 import Interpreter from "./Interpreter.js";
 
-const input = `-5 + 6`;
+const input = `
+abc = "hello"
+xyz = "world"
+abc + " " + xyz
+`;
 
 function printTree(tree: ParserRuleContext, parser: PortfolioScriptParser) {
     for (let i = 0; i < tree.getChildCount(); i++) {

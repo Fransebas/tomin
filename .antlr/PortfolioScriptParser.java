@@ -21,8 +21,8 @@ public class PortfolioScriptParser extends Parser {
 		IDENTIFIER=18, L_PAREN=19, R_PAREN=20, L_CURLY=21, R_CURLY=22, L_BRACKET=23, 
 		R_BRACKET=24, ASSIGN=25, EQQ=26, COMMA=27, DOLLAR=28, COLON=29, DOT=30, 
 		IF=31, ELSE=32, FOR=33, IN=34, END=35, PERCENT=36, UNDERSCORE=37, PERCENTAGE_LIT=38, 
-		NUMBER_LIT=39, VAR_NAME=40, STRING_LIT=41, LOCK_COMMENT=42, LINE_COMMENT=43, 
-		WS=44, NEWLINE=45;
+		NUMBER_LIT=39, STRING_LIT=40, LOCK_COMMENT=41, LINE_COMMENT=42, WS=43, 
+		NEWLINE=44;
 	public static final int
 		RULE_program = 0, RULE_declarations = 1, RULE_var_declaration = 2, RULE_statement = 3, 
 		RULE_expr_statement = 4, RULE_line_function_call = 5, RULE_if_statement = 6, 
@@ -52,8 +52,8 @@ public class PortfolioScriptParser extends Parser {
 			null, null, null, null, null, null, "IDENTIFIER", "L_PAREN", "R_PAREN", 
 			"L_CURLY", "R_CURLY", "L_BRACKET", "R_BRACKET", "ASSIGN", "EQQ", "COMMA", 
 			"DOLLAR", "COLON", "DOT", "IF", "ELSE", "FOR", "IN", "END", "PERCENT", 
-			"UNDERSCORE", "PERCENTAGE_LIT", "NUMBER_LIT", "VAR_NAME", "STRING_LIT", 
-			"LOCK_COMMENT", "LINE_COMMENT", "WS", "NEWLINE"
+			"UNDERSCORE", "PERCENTAGE_LIT", "NUMBER_LIT", "STRING_LIT", "LOCK_COMMENT", 
+			"LINE_COMMENT", "WS", "NEWLINE"
 		};
 	}
 	private static final String[] _SYMBOLIC_NAMES = makeSymbolicNames();
@@ -132,7 +132,7 @@ public class PortfolioScriptParser extends Parser {
 			setState(29);
 			_errHandler.sync(this);
 			_la = _input.LA(1);
-			while ((((_la) & ~0x3f) == 0 && ((1L << _la) & 39318278897758L) != 0)) {
+			while ((((_la) & ~0x3f) == 0 && ((1L << _la) & 19527069597790L) != 0)) {
 				{
 				{
 				setState(26);
@@ -208,7 +208,7 @@ public class PortfolioScriptParser extends Parser {
 
 	@SuppressWarnings("CheckReturnValue")
 	public static class Var_declarationContext extends ParserRuleContext {
-		public TerminalNode VAR_NAME() { return getToken(PortfolioScriptParser.VAR_NAME, 0); }
+		public TerminalNode IDENTIFIER() { return getToken(PortfolioScriptParser.IDENTIFIER, 0); }
 		public TerminalNode ASSIGN() { return getToken(PortfolioScriptParser.ASSIGN, 0); }
 		public ExprContext expr() {
 			return getRuleContext(ExprContext.class,0);
@@ -226,7 +226,7 @@ public class PortfolioScriptParser extends Parser {
 			enterOuterAlt(_localctx, 1);
 			{
 			setState(38);
-			match(VAR_NAME);
+			match(IDENTIFIER);
 			setState(39);
 			match(ASSIGN);
 			setState(40);
@@ -246,11 +246,11 @@ public class PortfolioScriptParser extends Parser {
 
 	@SuppressWarnings("CheckReturnValue")
 	public static class StatementContext extends ParserRuleContext {
-		public Line_function_callContext line_function_call() {
-			return getRuleContext(Line_function_callContext.class,0);
-		}
 		public Expr_statementContext expr_statement() {
 			return getRuleContext(Expr_statementContext.class,0);
+		}
+		public Line_function_callContext line_function_call() {
+			return getRuleContext(Line_function_callContext.class,0);
 		}
 		public If_statementContext if_statement() {
 			return getRuleContext(If_statementContext.class,0);
@@ -276,14 +276,14 @@ public class PortfolioScriptParser extends Parser {
 				enterOuterAlt(_localctx, 1);
 				{
 				setState(42);
-				line_function_call();
+				expr_statement();
 				}
 				break;
 			case 2:
 				enterOuterAlt(_localctx, 2);
 				{
 				setState(43);
-				expr_statement();
+				line_function_call();
 				}
 				break;
 			case 3:
@@ -441,7 +441,7 @@ public class PortfolioScriptParser extends Parser {
 			setState(62);
 			_errHandler.sync(this);
 			_la = _input.LA(1);
-			while ((((_la) & ~0x3f) == 0 && ((1L << _la) & 39318278897758L) != 0)) {
+			while ((((_la) & ~0x3f) == 0 && ((1L << _la) & 19527069597790L) != 0)) {
 				{
 				{
 				setState(59);
@@ -480,7 +480,7 @@ public class PortfolioScriptParser extends Parser {
 	@SuppressWarnings("CheckReturnValue")
 	public static class For_statementContext extends ParserRuleContext {
 		public TerminalNode FOR() { return getToken(PortfolioScriptParser.FOR, 0); }
-		public TerminalNode VAR_NAME() { return getToken(PortfolioScriptParser.VAR_NAME, 0); }
+		public TerminalNode IDENTIFIER() { return getToken(PortfolioScriptParser.IDENTIFIER, 0); }
 		public TerminalNode IN() { return getToken(PortfolioScriptParser.IN, 0); }
 		public ExprContext expr() {
 			return getRuleContext(ExprContext.class,0);
@@ -509,7 +509,7 @@ public class PortfolioScriptParser extends Parser {
 			setState(70);
 			match(FOR);
 			setState(71);
-			match(VAR_NAME);
+			match(IDENTIFIER);
 			setState(72);
 			match(IN);
 			setState(73);
@@ -519,7 +519,7 @@ public class PortfolioScriptParser extends Parser {
 			setState(78);
 			_errHandler.sync(this);
 			_la = _input.LA(1);
-			while ((((_la) & ~0x3f) == 0 && ((1L << _la) & 39318278897758L) != 0)) {
+			while ((((_la) & ~0x3f) == 0 && ((1L << _la) & 19527069597790L) != 0)) {
 				{
 				{
 				setState(75);
@@ -575,7 +575,7 @@ public class PortfolioScriptParser extends Parser {
 			setState(88);
 			_errHandler.sync(this);
 			_la = _input.LA(1);
-			while ((((_la) & ~0x3f) == 0 && ((1L << _la) & 39318278897758L) != 0)) {
+			while ((((_la) & ~0x3f) == 0 && ((1L << _la) & 19527069597790L) != 0)) {
 				{
 				{
 				setState(85);
@@ -750,7 +750,6 @@ public class PortfolioScriptParser extends Parser {
 			case L_PAREN:
 			case PERCENTAGE_LIT:
 			case NUMBER_LIT:
-			case VAR_NAME:
 			case STRING_LIT:
 				{
 				_localctx = new PostfixExprContext(_localctx);
@@ -1105,7 +1104,6 @@ public class PortfolioScriptParser extends Parser {
 		public TerminalNode R_PAREN() { return getToken(PortfolioScriptParser.R_PAREN, 0); }
 		public TerminalNode PERCENTAGE_LIT() { return getToken(PortfolioScriptParser.PERCENTAGE_LIT, 0); }
 		public TerminalNode NUMBER_LIT() { return getToken(PortfolioScriptParser.NUMBER_LIT, 0); }
-		public TerminalNode VAR_NAME() { return getToken(PortfolioScriptParser.VAR_NAME, 0); }
 		public TerminalNode STRING_LIT() { return getToken(PortfolioScriptParser.STRING_LIT, 0); }
 		public TerminalNode IDENTIFIER() { return getToken(PortfolioScriptParser.IDENTIFIER, 0); }
 		public AtomContext(ParserRuleContext parent, int invokingState) {
@@ -1118,7 +1116,7 @@ public class PortfolioScriptParser extends Parser {
 		AtomContext _localctx = new AtomContext(_ctx, getState());
 		enterRule(_localctx, 22, RULE_atom);
 		try {
-			setState(155);
+			setState(154);
 			_errHandler.sync(this);
 			switch (_input.LA(1)) {
 			case L_PAREN:
@@ -1146,24 +1144,17 @@ public class PortfolioScriptParser extends Parser {
 				match(NUMBER_LIT);
 				}
 				break;
-			case VAR_NAME:
+			case STRING_LIT:
 				enterOuterAlt(_localctx, 4);
 				{
 				setState(152);
-				match(VAR_NAME);
-				}
-				break;
-			case STRING_LIT:
-				enterOuterAlt(_localctx, 5);
-				{
-				setState(153);
 				match(STRING_LIT);
 				}
 				break;
 			case IDENTIFIER:
-				enterOuterAlt(_localctx, 6);
+				enterOuterAlt(_localctx, 5);
 				{
-				setState(154);
+				setState(153);
 				match(IDENTIFIER);
 				}
 				break;
@@ -1207,21 +1198,21 @@ public class PortfolioScriptParser extends Parser {
 		try {
 			enterOuterAlt(_localctx, 1);
 			{
-			setState(157);
+			setState(156);
 			expr(0);
-			setState(162);
+			setState(161);
 			_errHandler.sync(this);
 			_la = _input.LA(1);
 			while (_la==COMMA) {
 				{
 				{
-				setState(158);
+				setState(157);
 				match(COMMA);
-				setState(159);
+				setState(158);
 				expr(0);
 				}
 				}
-				setState(164);
+				setState(163);
 				_errHandler.sync(this);
 				_la = _input.LA(1);
 			}
@@ -1270,7 +1261,7 @@ public class PortfolioScriptParser extends Parser {
 	}
 
 	public static final String _serializedATN =
-		"\u0004\u0001-\u00a6\u0002\u0000\u0007\u0000\u0002\u0001\u0007\u0001\u0002"+
+		"\u0004\u0001,\u00a5\u0002\u0000\u0007\u0000\u0002\u0001\u0007\u0001\u0002"+
 		"\u0002\u0007\u0002\u0002\u0003\u0007\u0003\u0002\u0004\u0007\u0004\u0002"+
 		"\u0005\u0007\u0005\u0002\u0006\u0007\u0006\u0002\u0007\u0007\u0007\u0002"+
 		"\b\u0007\b\u0002\t\u0007\t\u0002\n\u0007\n\u0002\u000b\u0007\u000b\u0002"+
@@ -1291,37 +1282,37 @@ public class PortfolioScriptParser extends Parser {
 		"\t\t\u0001\n\u0001\n\u0001\n\u0001\n\u0001\n\u0001\n\u0001\n\u0001\n\u0004"+
 		"\n\u008a\b\n\u000b\n\f\n\u008b\u0001\n\u0001\n\u0001\n\u0003\n\u0091\b"+
 		"\n\u0001\u000b\u0001\u000b\u0001\u000b\u0001\u000b\u0001\u000b\u0001\u000b"+
-		"\u0001\u000b\u0001\u000b\u0001\u000b\u0003\u000b\u009c\b\u000b\u0001\f"+
-		"\u0001\f\u0001\f\u0005\f\u00a1\b\f\n\f\f\f\u00a4\t\f\u0001\f\u0000\u0001"+
-		"\u0012\r\u0000\u0002\u0004\u0006\b\n\f\u000e\u0010\u0012\u0014\u0016\u0018"+
-		"\u0000\u0005\u0002\u0000\u0001\u0004\u0012\u0012\u0001\u0000\u0007\b\u0002"+
-		"\u0000\u0001\u0001\u0006\u0006\u0001\u0000\n\r\u0002\u0000\u000e\u000e"+
-		"\u001a\u001a\u00b6\u0000\u001d\u0001\u0000\u0000\u0000\u0002$\u0001\u0000"+
-		"\u0000\u0000\u0004&\u0001\u0000\u0000\u0000\u0006/\u0001\u0000\u0000\u0000"+
-		"\b1\u0001\u0000\u0000\u0000\n4\u0001\u0000\u0000\u0000\f8\u0001\u0000"+
-		"\u0000\u0000\u000eF\u0001\u0000\u0000\u0000\u0010S\u0001\u0000\u0000\u0000"+
-		"\u0012_\u0001\u0000\u0000\u0000\u0014\u0090\u0001\u0000\u0000\u0000\u0016"+
-		"\u009b\u0001\u0000\u0000\u0000\u0018\u009d\u0001\u0000\u0000\u0000\u001a"+
-		"\u001c\u0003\u0002\u0001\u0000\u001b\u001a\u0001\u0000\u0000\u0000\u001c"+
-		"\u001f\u0001\u0000\u0000\u0000\u001d\u001b\u0001\u0000\u0000\u0000\u001d"+
-		"\u001e\u0001\u0000\u0000\u0000\u001e \u0001\u0000\u0000\u0000\u001f\u001d"+
-		"\u0001\u0000\u0000\u0000 !\u0005\u0000\u0000\u0001!\u0001\u0001\u0000"+
-		"\u0000\u0000\"%\u0003\u0004\u0002\u0000#%\u0003\u0006\u0003\u0000$\"\u0001"+
-		"\u0000\u0000\u0000$#\u0001\u0000\u0000\u0000%\u0003\u0001\u0000\u0000"+
-		"\u0000&\'\u0005(\u0000\u0000\'(\u0005\u0019\u0000\u0000()\u0003\u0012"+
-		"\t\u0000)\u0005\u0001\u0000\u0000\u0000*0\u0003\n\u0005\u0000+0\u0003"+
-		"\b\u0004\u0000,0\u0003\f\u0006\u0000-0\u0003\u000e\u0007\u0000.0\u0005"+
-		"-\u0000\u0000/*\u0001\u0000\u0000\u0000/+\u0001\u0000\u0000\u0000/,\u0001"+
+		"\u0001\u000b\u0001\u000b\u0003\u000b\u009b\b\u000b\u0001\f\u0001\f\u0001"+
+		"\f\u0005\f\u00a0\b\f\n\f\f\f\u00a3\t\f\u0001\f\u0000\u0001\u0012\r\u0000"+
+		"\u0002\u0004\u0006\b\n\f\u000e\u0010\u0012\u0014\u0016\u0018\u0000\u0005"+
+		"\u0002\u0000\u0001\u0004\u0012\u0012\u0001\u0000\u0007\b\u0002\u0000\u0001"+
+		"\u0001\u0006\u0006\u0001\u0000\n\r\u0002\u0000\u000e\u000e\u001a\u001a"+
+		"\u00b4\u0000\u001d\u0001\u0000\u0000\u0000\u0002$\u0001\u0000\u0000\u0000"+
+		"\u0004&\u0001\u0000\u0000\u0000\u0006/\u0001\u0000\u0000\u0000\b1\u0001"+
+		"\u0000\u0000\u0000\n4\u0001\u0000\u0000\u0000\f8\u0001\u0000\u0000\u0000"+
+		"\u000eF\u0001\u0000\u0000\u0000\u0010S\u0001\u0000\u0000\u0000\u0012_"+
+		"\u0001\u0000\u0000\u0000\u0014\u0090\u0001\u0000\u0000\u0000\u0016\u009a"+
+		"\u0001\u0000\u0000\u0000\u0018\u009c\u0001\u0000\u0000\u0000\u001a\u001c"+
+		"\u0003\u0002\u0001\u0000\u001b\u001a\u0001\u0000\u0000\u0000\u001c\u001f"+
+		"\u0001\u0000\u0000\u0000\u001d\u001b\u0001\u0000\u0000\u0000\u001d\u001e"+
+		"\u0001\u0000\u0000\u0000\u001e \u0001\u0000\u0000\u0000\u001f\u001d\u0001"+
+		"\u0000\u0000\u0000 !\u0005\u0000\u0000\u0001!\u0001\u0001\u0000\u0000"+
+		"\u0000\"%\u0003\u0004\u0002\u0000#%\u0003\u0006\u0003\u0000$\"\u0001\u0000"+
+		"\u0000\u0000$#\u0001\u0000\u0000\u0000%\u0003\u0001\u0000\u0000\u0000"+
+		"&\'\u0005\u0012\u0000\u0000\'(\u0005\u0019\u0000\u0000()\u0003\u0012\t"+
+		"\u0000)\u0005\u0001\u0000\u0000\u0000*0\u0003\b\u0004\u0000+0\u0003\n"+
+		"\u0005\u0000,0\u0003\f\u0006\u0000-0\u0003\u000e\u0007\u0000.0\u0005,"+
+		"\u0000\u0000/*\u0001\u0000\u0000\u0000/+\u0001\u0000\u0000\u0000/,\u0001"+
 		"\u0000\u0000\u0000/-\u0001\u0000\u0000\u0000/.\u0001\u0000\u0000\u0000"+
-		"0\u0007\u0001\u0000\u0000\u000012\u0003\u0012\t\u000023\u0005-\u0000\u0000"+
+		"0\u0007\u0001\u0000\u0000\u000012\u0003\u0012\t\u000023\u0005,\u0000\u0000"+
 		"3\t\u0001\u0000\u0000\u000045\u0007\u0000\u0000\u000056\u0003\u0018\f"+
-		"\u000067\u0005-\u0000\u00007\u000b\u0001\u0000\u0000\u000089\u0005\u001f"+
+		"\u000067\u0005,\u0000\u00007\u000b\u0001\u0000\u0000\u000089\u0005\u001f"+
 		"\u0000\u00009:\u0003\u0012\t\u0000:>\u0005\u001d\u0000\u0000;=\u0003\u0006"+
 		"\u0003\u0000<;\u0001\u0000\u0000\u0000=@\u0001\u0000\u0000\u0000><\u0001"+
 		"\u0000\u0000\u0000>?\u0001\u0000\u0000\u0000?B\u0001\u0000\u0000\u0000"+
 		"@>\u0001\u0000\u0000\u0000AC\u0003\u0010\b\u0000BA\u0001\u0000\u0000\u0000"+
 		"BC\u0001\u0000\u0000\u0000CD\u0001\u0000\u0000\u0000DE\u0005#\u0000\u0000"+
-		"E\r\u0001\u0000\u0000\u0000FG\u0005!\u0000\u0000GH\u0005(\u0000\u0000"+
+		"E\r\u0001\u0000\u0000\u0000FG\u0005!\u0000\u0000GH\u0005\u0012\u0000\u0000"+
 		"HI\u0005\"\u0000\u0000IJ\u0003\u0012\t\u0000JN\u0005\u001d\u0000\u0000"+
 		"KM\u0003\u0006\u0003\u0000LK\u0001\u0000\u0000\u0000MP\u0001\u0000\u0000"+
 		"\u0000NL\u0001\u0000\u0000\u0000NO\u0001\u0000\u0000\u0000OQ\u0001\u0000"+
@@ -1357,19 +1348,18 @@ public class PortfolioScriptParser extends Parser {
 		"\u0001\u0000\u0000\u0000\u0090\u0081\u0001\u0000\u0000\u0000\u0090\u0082"+
 		"\u0001\u0000\u0000\u0000\u0090\u008d\u0001\u0000\u0000\u0000\u0091\u0015"+
 		"\u0001\u0000\u0000\u0000\u0092\u0093\u0005\u0013\u0000\u0000\u0093\u0094"+
-		"\u0003\u0012\t\u0000\u0094\u0095\u0005\u0014\u0000\u0000\u0095\u009c\u0001"+
-		"\u0000\u0000\u0000\u0096\u009c\u0005&\u0000\u0000\u0097\u009c\u0005\'"+
-		"\u0000\u0000\u0098\u009c\u0005(\u0000\u0000\u0099\u009c\u0005)\u0000\u0000"+
-		"\u009a\u009c\u0005\u0012\u0000\u0000\u009b\u0092\u0001\u0000\u0000\u0000"+
-		"\u009b\u0096\u0001\u0000\u0000\u0000\u009b\u0097\u0001\u0000\u0000\u0000"+
-		"\u009b\u0098\u0001\u0000\u0000\u0000\u009b\u0099\u0001\u0000\u0000\u0000"+
-		"\u009b\u009a\u0001\u0000\u0000\u0000\u009c\u0017\u0001\u0000\u0000\u0000"+
-		"\u009d\u00a2\u0003\u0012\t\u0000\u009e\u009f\u0005\u001b\u0000\u0000\u009f"+
-		"\u00a1\u0003\u0012\t\u0000\u00a0\u009e\u0001\u0000\u0000\u0000\u00a1\u00a4"+
-		"\u0001\u0000\u0000\u0000\u00a2\u00a0\u0001\u0000\u0000\u0000\u00a2\u00a3"+
-		"\u0001\u0000\u0000\u0000\u00a3\u0019\u0001\u0000\u0000\u0000\u00a4\u00a2"+
-		"\u0001\u0000\u0000\u0000\u000f\u001d$/>BNX_|~\u0089\u008b\u0090\u009b"+
-		"\u00a2";
+		"\u0003\u0012\t\u0000\u0094\u0095\u0005\u0014\u0000\u0000\u0095\u009b\u0001"+
+		"\u0000\u0000\u0000\u0096\u009b\u0005&\u0000\u0000\u0097\u009b\u0005\'"+
+		"\u0000\u0000\u0098\u009b\u0005(\u0000\u0000\u0099\u009b\u0005\u0012\u0000"+
+		"\u0000\u009a\u0092\u0001\u0000\u0000\u0000\u009a\u0096\u0001\u0000\u0000"+
+		"\u0000\u009a\u0097\u0001\u0000\u0000\u0000\u009a\u0098\u0001\u0000\u0000"+
+		"\u0000\u009a\u0099\u0001\u0000\u0000\u0000\u009b\u0017\u0001\u0000\u0000"+
+		"\u0000\u009c\u00a1\u0003\u0012\t\u0000\u009d\u009e\u0005\u001b\u0000\u0000"+
+		"\u009e\u00a0\u0003\u0012\t\u0000\u009f\u009d\u0001\u0000\u0000\u0000\u00a0"+
+		"\u00a3\u0001\u0000\u0000\u0000\u00a1\u009f\u0001\u0000\u0000\u0000\u00a1"+
+		"\u00a2\u0001\u0000\u0000\u0000\u00a2\u0019\u0001\u0000\u0000\u0000\u00a3"+
+		"\u00a1\u0001\u0000\u0000\u0000\u000f\u001d$/>BNX_|~\u0089\u008b\u0090"+
+		"\u009a\u00a1";
 	public static final ATN _ATN =
 		new ATNDeserializer().deserialize(_serializedATN.toCharArray());
 	static {

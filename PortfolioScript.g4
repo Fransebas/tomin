@@ -8,13 +8,13 @@ program: declarations* EOF;
 // Declarations, declaring a new name like a variable or funciont (not implmented yet) or an satement.
 declarations: var_declaration | statement;
 
-var_declaration: VAR_NAME ASSIGN expr;
+var_declaration: IDENTIFIER ASSIGN expr;
 
 // Statements, code with side effects. No name binding.
 
 statement:
-	line_function_call
-	| expr_statement
+	expr_statement
+	| line_function_call
 	| if_statement
 	| for_statement
 	| NEWLINE;
@@ -26,7 +26,7 @@ line_function_call: (IDENTIFIER | '+' | '++' | '~' | '~~') arguments NEWLINE;
 
 if_statement: IF expr COLON statement* else_statement? END;
 
-for_statement: FOR VAR_NAME IN expr COLON statement* END;
+for_statement: FOR IDENTIFIER IN expr COLON statement* END;
 
 else_statement: ELSE COLON statement*;
 
@@ -40,7 +40,7 @@ expr:
 	| expr op = ('+' | '-') expr				# AdditiveExpr
 	| expr op = ('>' | '>=' | '<' | '<=') expr	# ComparisonExpr
 	| expr op = ('==' | '!=') expr				# EqualityExpr
-    | expr op = 'and' expr						# AndExpr
+	| expr op = 'and' expr						# AndExpr
 	| expr op = 'xor' expr						# XorExpr
 	| expr op = 'or' expr						# OrExpr;
 
@@ -54,7 +54,6 @@ atom:
 	L_PAREN expr R_PAREN
 	| PERCENTAGE_LIT
 	| NUMBER_LIT
-	| VAR_NAME
 	| STRING_LIT
 	| IDENTIFIER;
 // Here we are missing percentage variable like ALL% or REMAINDER%.
@@ -92,8 +91,6 @@ PERCENTAGE_LIT: [0-9]+ ('.' [0-9]*)? '%';
 NUMBER_LIT:
 	DECIMALS ('.' DECIMALS? EXPONENT? | EXPONENT)?
 	| '.' DECIMALS EXPONENT?;
-
-VAR_NAME: DOLLAR IDENTIFIER;
 
 // Letters
 

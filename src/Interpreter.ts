@@ -41,6 +41,7 @@ function tag(v: Value): string {
 
 export default class Interpreter extends PortfolioScriptVisitor<Value> {
 
+	// For now we would only have a global enviroment to keep the scripts simple.
 	private globalEnviroment = new Enviroment();
 
 	public interpret(tree: ProgramContext) {
@@ -51,8 +52,8 @@ export default class Interpreter extends PortfolioScriptVisitor<Value> {
 	// TODO: temporary stubs for testing — revisit before finalising
 	visitProgram = (ctx: ProgramContext): Value => {
 		let last: Value = null;
-		for (const stmt of ctx.statement_list()) {
-			last = this.visit(stmt);
+		for (const declarations of ctx.declarations_list()) {
+			last = this.visit(declarations);
 		}
 		return last;
 	};
@@ -64,7 +65,7 @@ export default class Interpreter extends PortfolioScriptVisitor<Value> {
 	};
 
 	visitVar_declaration = (ctx: Var_declarationContext): Value => {
-		let name = ctx.VAR_NAME.toString();
+		let name = ctx.IDENTIFIER().getText();
 		let value = this.visit(ctx.expr());
 		this.globalEnviroment.define(name, value);
 		return null;
@@ -293,7 +294,6 @@ export default class Interpreter extends PortfolioScriptVisitor<Value> {
 	visitAtom = (ctx: AtomContext): Value => {
 		if (ctx.NUMBER_LIT()) return this.visitNumberLit(ctx);
 		if (ctx.PERCENTAGE_LIT()) return this.visitPercentageLit(ctx);
-		if (ctx.VAR_NAME()) return this.visitVarName(ctx);
 		if (ctx.STRING_LIT()) return this.visitStringLit(ctx);
 		if (ctx.IDENTIFIER()) return this.visitIdentifier(ctx);
 		if (ctx.expr()) return this.visit(ctx.expr()); // (expr)
@@ -316,17 +316,13 @@ export default class Interpreter extends PortfolioScriptVisitor<Value> {
 		return new Percentage(parseFloat(raw.slice(0, -1))); // strip %
 	};
 
-	private visitVarName = (ctx: AtomContext): Value => {
-		let variableName = ctx.IDENTIFIER.toString();
-		return this.globalEnviroment.get(variableName);
-	};
-
 	private visitStringLit = (ctx: AtomContext): Value => {
 		const raw = ctx.STRING_LIT()!.getText();
 		return raw.slice(1, -1); // strip quotes
 	};
 
 	private visitIdentifier = (ctx: AtomContext): Value => {
-		throw new Error("Not implemented");
+		let variableName = ctx.IDENTIFIER().getText();
+		return this.globalEnviroment.get(variableName);
 	};
 }
