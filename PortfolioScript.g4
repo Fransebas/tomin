@@ -22,7 +22,7 @@ statement:
 expr_statement: expr NEWLINE;
 
 // Those are special operators for some functions.
-line_function_call: (IDENTIFIER | '+' | '++' | '~' | '~~') arguments NEWLINE;
+line_function_call: op=(IDENTIFIER | '+' | '++' | '~' | '~~') arguments NEWLINE;
 
 if_statement: IF expr COLON statement* else_statement? END;
 
@@ -32,7 +32,7 @@ else_statement: ELSE COLON statement*;
 
 // Expressions, code that produces a value.
 expr:
-	postfix_expr								# PostfixExpr
+	chain_expr									# ChainedExpr
 	| <assoc = right> expr op = '^' expr		# ExponentialExpr
 	| op = '-' expr								# UnaryExpr
 	| expr op = ('*' | '/') expr				# MultiplicativeExpr
@@ -45,10 +45,14 @@ expr:
 	| expr op = 'or' expr						# OrExpr;
 
 // An atom with zero or more postfix trailers (calls, property accesses).
-postfix_expr:
-	atom														# PlainAtom
-	| atom (L_PAREN arguments R_PAREN | op = DOT IDENTIFIER)+	# CallOrDotExpr
-	| atom PERCENT												# PercentageExpr;
+chain_expr:
+	atom			# PlainAtom
+	| atom trailer+	# TrailerExpr
+	| atom PERCENT	# PercentageExpr;
+
+trailer:
+	L_PAREN arguments R_PAREN	# CallTrailer
+	| DOT IDENTIFIER			# DotTrailer;
 
 atom:
 	L_PAREN expr R_PAREN

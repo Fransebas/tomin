@@ -1,9 +1,4 @@
-import { Value } from "./Interpreter";
-
-interface Variable {
-    value: Value;
-    isConstant: boolean;
-}
+import { Value, Variable } from "./models/Value";
 
 export class Enviroment {
     private values: Map<string, Variable> = new Map<string, Variable>();

@@ -3,7 +3,7 @@ import { CharStream, CommonTokenStream } from "antlr4";
 import PortfolioScriptLexer from "./generated/PortfolioScriptLexer.js";
 import PortfolioScriptParser from "./generated/PortfolioScriptParser.js";
 import Interpreter from "./Interpreter.js";
-import { Percentage } from "./atoms/Percentage.js";
+import { Percentage } from "./models/Percentage.js";
 
 function evaluate(script: string) {
     const chars = new CharStream(script);

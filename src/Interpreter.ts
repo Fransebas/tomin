@@ -1,42 +1,41 @@
-import { Percentage } from "./atoms/Percentage.js";
 import { Enviroment } from "./Enviroment.js";
 import {
-	ProgramContext,
-	DeclarationsContext,
-	Var_declarationContext,
-	StatementContext,
-	Expr_statementContext,
-	Line_function_callContext,
-	If_statementContext,
-	For_statementContext,
-	PostfixExprContext,
-	MultiplicativeExprContext,
-	ExponentialExprContext,
-	EqualityExprContext,
 	AdditiveExprContext,
-	ComparisonExprContext,
-	XorExprContext,
 	AndExprContext,
-	OrExprContext,
-	PlainAtomContext,
-	CallOrDotExprContext,
-	PercentageExprContext,
-	AtomContext,
 	ArgumentsContext,
-	OfExprContext,
-	UnaryExprContext,
+	AtomContext,
+	CallTrailerContext,
+	ChainedExprContext,
+	ComparisonExprContext,
+	DeclarationsContext,
+	DotTrailerContext,
 	Else_statementContext,
+	EqualityExprContext,
+	ExponentialExprContext,
+	Expr_statementContext,
+	For_statementContext,
+	If_statementContext,
+	Line_function_callContext,
+	MultiplicativeExprContext,
+	OfExprContext,
+	OrExprContext,
+	PercentageExprContext,
+	PlainAtomContext,
+	ProgramContext,
+	StatementContext,
+	TrailerExprContext,
+	UnaryExprContext,
+	Var_declarationContext,
+	XorExprContext
 } from "./generated/PortfolioScriptParser.js";
 import PortfolioScriptVisitor from "./generated/PortfolioScriptVisitor.js";
-
-export type Value = number | string | boolean | null | Percentage;
+import { Callable } from "./models/Callable.js";
+import { Percentage } from "./models/Percentage.js";
+import { PortfolioInstance } from "./models/PortfolioInstance.js";
+import { Arguments, Value } from "./models/Value.js";
 
 function tag(v: Value): string {
-    if (v instanceof Percentage) return "percentage";
-    if (typeof v === "number")   return "number";
-    if (typeof v === "string")   return "string";
-    if (typeof v === "boolean")  return "boolean";
-    return "null";
+	return typeof v;
 }
 
 export default class Interpreter extends PortfolioScriptVisitor<Value> {
@@ -74,6 +73,9 @@ export default class Interpreter extends PortfolioScriptVisitor<Value> {
 	// TODO: temporary stub — only handles expr_statement; other branches still throw
 	visitStatement = (ctx: StatementContext): Value => {
 		if (ctx.expr_statement()) return this.visit(ctx.expr_statement());
+		if (ctx.line_function_call()) return this.visit(ctx.line_function_call())
+		if (ctx.if_statement()) return this.visit(ctx.if_statement())
+		if (ctx.for_statement()) return this.visit(ctx.for_statement())
 		return null;
 	};
 
@@ -83,7 +85,18 @@ export default class Interpreter extends PortfolioScriptVisitor<Value> {
 	};
 
 	visitLine_function_call = (ctx: Line_function_callContext): Value => {
-		throw new Error("Not implemented");
+		let functionName = ctx._op.text;
+		let callee = this.globalEnviroment.get(functionName);
+
+		if (!(callee instanceof Callable))
+			throw new Error(`Trying to call on ${callee} which is not callable`);
+
+		let args: Arguments = this.visit(ctx.arguments()) as Arguments;
+
+		if (callee.arity() != args.length)
+			throw new Error(`'${functionName}' expects ${callee.arity()} arguments but got ${args.length}`);
+		
+		return callee.call(args);
 	};
 
 	visitIf_statement = (ctx: If_statementContext): Value => {
@@ -91,7 +104,7 @@ export default class Interpreter extends PortfolioScriptVisitor<Value> {
 		if (typeof condition !== "boolean") {
 			throw new Error("Condition in if statement must evaluate to a boolean");
 		}
-		if (condition){
+		if (condition) {
 			let last: Value = null;
 			for (const stmt of ctx.statement_list()) {
 				last = this.visit(stmt);
@@ -102,8 +115,8 @@ export default class Interpreter extends PortfolioScriptVisitor<Value> {
 		}
 		return null;
 	};
-	
-	visitElse_statement = (ctx: Else_statementContext) : Value => {
+
+	visitElse_statement = (ctx: Else_statementContext): Value => {
 		let last: Value = null;
 		for (const stmt of ctx.statement_list()) {
 			last = this.visit(stmt);
@@ -115,9 +128,28 @@ export default class Interpreter extends PortfolioScriptVisitor<Value> {
 		throw new Error("Not implemented");
 	};
 
-	// TODO: temporary stub — revisit before finalising
-	visitPostfixExpr = (ctx: PostfixExprContext): Value => {
-		return this.visit(ctx.postfix_expr());
+	visitChainedExpr = (ctx: ChainedExprContext): Value => {
+		return this.visit(ctx.chain_expr());
+	}
+
+	visitTrailerExpr = (ctx: TrailerExprContext): Value => {
+		let value = this.visit(ctx.atom());
+		for (const trailer of ctx.trailer_list()) {
+			if (trailer instanceof CallTrailerContext) {
+				// This manages expressions like fnct()()()
+				if (!(value instanceof Callable)) throw new Error(`Trying to call on ${value} which is not callable`);
+				let args: Arguments = this.visit(trailer.arguments()) as Arguments;
+				if (value.arity() != args.length)
+					throw new Error(`'${value}' expects ${value.arity()} arguments but got ${args.length}`);
+				value = value.call(args);
+			} else if (trailer instanceof DotTrailerContext) {
+				// This handles expressions like obj.a.b.c.xyz
+				let name = trailer.IDENTIFIER().getText()
+				if (!(value instanceof PortfolioInstance)) throw new Error(`Trying to access a non object with .${name}`)
+				value = value.get(name);
+			}
+		}
+		return value;
 	};
 
 	visitMultiplicativeExpr = (ctx: MultiplicativeExprContext): Value => {
@@ -167,7 +199,7 @@ export default class Interpreter extends PortfolioScriptVisitor<Value> {
 		throw new Error(`Cannot apply ^ to ${tag(left)} and ${tag(right)}`);
 	};
 
-	visitUnaryExpr = (ctx: UnaryExprContext) : Value => {
+	visitUnaryExpr = (ctx: UnaryExprContext): Value => {
 		const value = this.visit(ctx.expr());
 		if (typeof value === "number") {
 			return -value;
@@ -229,19 +261,19 @@ export default class Interpreter extends PortfolioScriptVisitor<Value> {
 		const left = this.visit(ctx.expr(0));
 		const right = this.visit(ctx.expr(1));
 		const op = ctx._op.text;
-		if ( (typeof left === "number" && typeof right === "number") || typeof left === "string" && typeof right === "string" ) {
+		if ((typeof left === "number" && typeof right === "number") || typeof left === "string" && typeof right === "string") {
 			switch (op) {
-				case ">":  return left > right;
+				case ">": return left > right;
 				case ">=": return left >= right;
-				case "<":  return left < right;
+				case "<": return left < right;
 				case "<=": return left <= right;
 			}
 		}
 		if (left instanceof Percentage && right instanceof Percentage) {
 			switch (op) {
-				case ">":  return left.getValue() > right.getValue();
+				case ">": return left.getValue() > right.getValue();
 				case ">=": return left.getValue() >= right.getValue();
-				case "<":  return left.getValue() < right.getValue();
+				case "<": return left.getValue() < right.getValue();
 				case "<=": return left.getValue() <= right.getValue();
 			}
 		}
@@ -259,12 +291,12 @@ export default class Interpreter extends PortfolioScriptVisitor<Value> {
 	visitAndExpr = (ctx: AndExprContext): Value => {
 		const left = this.visit(ctx.expr(0));
 		if (left === false) return false; // short-circuit evaluation
-		
+
 		const right = this.visit(ctx.expr(1));
 		if (typeof left === "boolean" && typeof right === "boolean")
 			return left && right;
 
-		
+
 		throw new Error(`Cannot apply 'and' to ${tag(left)} and ${tag(right)}`);
 	};
 
@@ -283,12 +315,11 @@ export default class Interpreter extends PortfolioScriptVisitor<Value> {
 		return this.visit(ctx.atom());
 	};
 
-	visitCallOrDotExpr = (ctx: CallOrDotExprContext): Value => {
-		throw new Error("Not implemented");
-	};
-
 	visitPercentageExpr = (ctx: PercentageExprContext): Value => {
-		throw new Error("Not implemented");
+		let value = this.visit(ctx.atom());
+		if (typeof value == "number")
+			return new Percentage(value);
+		throw new Error(`Can't make percentage of ${value}`);
 	};
 
 	visitAtom = (ctx: AtomContext): Value => {
@@ -301,7 +332,11 @@ export default class Interpreter extends PortfolioScriptVisitor<Value> {
 	};
 
 	visitArguments = (ctx: ArgumentsContext): Value => {
-		throw new Error("Not implemented");
+		let args: Value[] = [];
+		for (const expr of ctx.expr_list()) {
+			args.push(this.visit(expr));
+		}
+		return args;
 	};
 
 
