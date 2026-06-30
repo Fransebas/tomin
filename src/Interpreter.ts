@@ -1,4 +1,5 @@
 import { Percentage } from "./atoms/Percentage.js";
+import { Enviroment } from "./Enviroment.js";
 import {
 	ProgramContext,
 	DeclarationsContext,
@@ -14,12 +15,17 @@ import {
 	EqualityExprContext,
 	AdditiveExprContext,
 	ComparisonExprContext,
+	XorExprContext,
+	AndExprContext,
+	OrExprContext,
 	PlainAtomContext,
 	CallOrDotExprContext,
 	PercentageExprContext,
 	AtomContext,
 	ArgumentsContext,
 	OfExprContext,
+	UnaryExprContext,
+	Else_statementContext,
 } from "./generated/PortfolioScriptParser.js";
 import PortfolioScriptVisitor from "./generated/PortfolioScriptVisitor.js";
 
@@ -34,6 +40,8 @@ function tag(v: Value): string {
 }
 
 export default class Interpreter extends PortfolioScriptVisitor<Value> {
+
+	private globalEnviroment = new Enviroment();
 
 	public interpret(tree: ProgramContext) {
 		let value = this.visit(tree);
@@ -50,11 +58,16 @@ export default class Interpreter extends PortfolioScriptVisitor<Value> {
 	};
 
 	visitDeclarations = (ctx: DeclarationsContext): Value => {
-		throw new Error("Not implemented");
+		if (ctx.statement()) return this.visit(ctx.statement());
+		if (ctx.var_declaration()) return this.visit(ctx.var_declaration());
+		throw new Error("Wrong declaration");
 	};
 
 	visitVar_declaration = (ctx: Var_declarationContext): Value => {
-		throw new Error("Not implemented");
+		let name = ctx.VAR_NAME.toString();
+		let value = this.visit(ctx.expr());
+		this.globalEnviroment.define(name, value);
+		return null;
 	};
 
 	// TODO: temporary stub — only handles expr_statement; other branches still throw
@@ -73,8 +86,29 @@ export default class Interpreter extends PortfolioScriptVisitor<Value> {
 	};
 
 	visitIf_statement = (ctx: If_statementContext): Value => {
-		throw new Error("Not implemented");
+		const condition = this.visit(ctx.expr());
+		if (typeof condition !== "boolean") {
+			throw new Error("Condition in if statement must evaluate to a boolean");
+		}
+		if (condition){
+			let last: Value = null;
+			for (const stmt of ctx.statement_list()) {
+				last = this.visit(stmt);
+			}
+			return last;
+		} else if (ctx.else_statement()) {
+			return this.visit(ctx.else_statement());
+		}
+		return null;
 	};
+	
+	visitElse_statement = (ctx: Else_statementContext) : Value => {
+		let last: Value = null;
+		for (const stmt of ctx.statement_list()) {
+			last = this.visit(stmt);
+		}
+		return last;
+	}
 
 	visitFor_statement = (ctx: For_statementContext): Value => {
 		throw new Error("Not implemented");
@@ -122,11 +156,45 @@ export default class Interpreter extends PortfolioScriptVisitor<Value> {
 	};
 
 	visitExponentialExpr = (ctx: ExponentialExprContext): Value => {
-		throw new Error("Not implemented");
+		const left = this.visit(ctx.expr(0));
+		const right = this.visit(ctx.expr(1));
+
+		if (typeof left === "number" && typeof right === "number")
+			return Math.pow(left, right);
+
+		// TODO improve this error message to include types and values.
+		throw new Error(`Cannot apply ^ to ${tag(left)} and ${tag(right)}`);
 	};
 
+	visitUnaryExpr = (ctx: UnaryExprContext) : Value => {
+		const value = this.visit(ctx.expr());
+		if (typeof value === "number") {
+			return -value;
+		}
+
+		// TODO improve this error message to include types and values.
+		throw new Error(`Cannot apply unary - to ${tag(value)} since it's not a number`);
+	}
+
 	visitEqualityExpr = (ctx: EqualityExprContext): Value => {
-		throw new Error("Not implemented");
+		const left = this.visit(ctx.expr(0));
+		const right = this.visit(ctx.expr(1));
+		const op = ctx._op.text;
+
+		switch (op) {
+			case "==":
+				if (left instanceof Percentage && right instanceof Percentage)
+					return left.getValue() === right.getValue();
+				if (typeof left != typeof right) return false;
+				return left === right;
+			case "!=":
+				if (left instanceof Percentage && right instanceof Percentage)
+					return left.getValue() !== right.getValue();
+				if (typeof left != typeof right) return true;
+				return left !== right;
+			default:
+				throw new Error(`Unknown operator '${op}'`);
+		}
 	};
 
 	visitAdditiveExpr = (ctx: AdditiveExprContext): Value => {
@@ -157,7 +225,56 @@ export default class Interpreter extends PortfolioScriptVisitor<Value> {
 	};
 
 	visitComparisonExpr = (ctx: ComparisonExprContext): Value => {
-		throw new Error("Not implemented");
+		const left = this.visit(ctx.expr(0));
+		const right = this.visit(ctx.expr(1));
+		const op = ctx._op.text;
+		if ( (typeof left === "number" && typeof right === "number") || typeof left === "string" && typeof right === "string" ) {
+			switch (op) {
+				case ">":  return left > right;
+				case ">=": return left >= right;
+				case "<":  return left < right;
+				case "<=": return left <= right;
+			}
+		}
+		if (left instanceof Percentage && right instanceof Percentage) {
+			switch (op) {
+				case ">":  return left.getValue() > right.getValue();
+				case ">=": return left.getValue() >= right.getValue();
+				case "<":  return left.getValue() < right.getValue();
+				case "<=": return left.getValue() <= right.getValue();
+			}
+		}
+		throw new Error(`Cannot apply '${op}' to ${tag(left)} and ${tag(right)}`);
+	};
+
+	visitXorExpr = (ctx: XorExprContext): Value => {
+		const left = this.visit(ctx.expr(0));
+		const right = this.visit(ctx.expr(1));
+		if (typeof left === "boolean" && typeof right === "boolean")
+			return left !== right;
+		throw new Error(`Cannot apply 'xor' to ${tag(left)} and ${tag(right)}`);
+	};
+
+	visitAndExpr = (ctx: AndExprContext): Value => {
+		const left = this.visit(ctx.expr(0));
+		if (left === false) return false; // short-circuit evaluation
+		
+		const right = this.visit(ctx.expr(1));
+		if (typeof left === "boolean" && typeof right === "boolean")
+			return left && right;
+
+		
+		throw new Error(`Cannot apply 'and' to ${tag(left)} and ${tag(right)}`);
+	};
+
+	visitOrExpr = (ctx: OrExprContext): Value => {
+		const left = this.visit(ctx.expr(0));
+		if (left === true) return true; // short-circuit evaluation
+
+		const right = this.visit(ctx.expr(1));
+		if (typeof left === "boolean" && typeof right === "boolean")
+			return left || right;
+		throw new Error(`Cannot apply 'or' to ${tag(left)} and ${tag(right)}`);
 	};
 
 	// TODO: temporary stub — revisit before finalising
@@ -200,7 +317,8 @@ export default class Interpreter extends PortfolioScriptVisitor<Value> {
 	};
 
 	private visitVarName = (ctx: AtomContext): Value => {
-		throw new Error("Not implemented");
+		let variableName = ctx.IDENTIFIER.toString();
+		return this.globalEnviroment.get(variableName);
 	};
 
 	private visitStringLit = (ctx: AtomContext): Value => {

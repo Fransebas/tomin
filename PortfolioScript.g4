@@ -3,7 +3,7 @@ grammar PortfolioScript;
 // Parser i.e. Rules
 
 // Top level, the program
-program: statement* EOF;
+program: declarations* EOF;
 
 // Declarations, declaring a new name like a variable or funciont (not implmented yet) or an satement.
 declarations: var_declaration | statement;
@@ -13,8 +13,8 @@ var_declaration: VAR_NAME ASSIGN expr;
 // Statements, code with side effects. No name binding.
 
 statement:
-	expr_statement
-	| line_function_call
+	line_function_call
+	| expr_statement
 	| if_statement
 	| for_statement
 	| NEWLINE;
@@ -22,21 +22,27 @@ statement:
 expr_statement: expr NEWLINE;
 
 // Those are special operators for some functions.
-line_function_call: (IDENTIFIER | '+' | '++' | '-' | '--') arguments NEWLINE;
+line_function_call: (IDENTIFIER | '+' | '++' | '~' | '~~') arguments NEWLINE;
 
-if_statement: IF expr COLON statement* END;
+if_statement: IF expr COLON statement* else_statement? END;
 
 for_statement: FOR VAR_NAME IN expr COLON statement* END;
+
+else_statement: ELSE COLON statement*;
 
 // Expressions, code that produces a value.
 expr:
 	postfix_expr								# PostfixExpr
-	| expr op = ('**' | '^') expr				# ExponentialExpr
+	| <assoc = right> expr op = '^' expr		# ExponentialExpr
+	| op = '-' expr								# UnaryExpr
 	| expr op = ('*' | '/') expr				# MultiplicativeExpr
-	| expr op = 'of' expr						# ofExpr
+	| expr op = 'of' expr						# OfExpr
 	| expr op = ('+' | '-') expr				# AdditiveExpr
 	| expr op = ('>' | '>=' | '<' | '<=') expr	# ComparisonExpr
-	| expr op = ('==' | '!=') expr				# EqualityExpr;
+	| expr op = ('==' | '!=') expr				# EqualityExpr
+    | expr op = 'and' expr						# AndExpr
+	| expr op = 'xor' expr						# XorExpr
+	| expr op = 'or' expr						# OrExpr;
 
 // An atom with zero or more postfix trailers (calls, property accesses).
 postfix_expr:
@@ -72,6 +78,7 @@ DOLLAR: '$';
 COLON: ':';
 DOT: '.';
 IF: 'if';
+ELSE: 'else';
 FOR: 'for';
 IN: 'in';
 END: 'end';

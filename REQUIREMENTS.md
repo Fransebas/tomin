@@ -83,6 +83,7 @@ end
 | `add TICKER , AMOUNT` | Add a stock to the portfolio with a given allocation |
 | `add_inner ETF , AMOUNT` | Add the inner holdings of an ETF with a given allocation |
 | `sub TICKER , AMOUNT` | Remove or reduce a holding |
+| `remove_inner ETF , AMOUNT` | Remove all inner holdings of an ETF from the portfolio |
 | `normalize AMOUNT` | Rescale portfolio allocations to fit within a percentage |
 | `print [VALUE]` | Print the portfolio or a specific value |
 | `inner ETF` | Returns the list of holdings inside an ETF |
@@ -95,16 +96,20 @@ The `add`, `add_inner`, and `sub` functions have shorthand prefixes that can be 
 |-----------|------------|-------------|
 | `+TICKER , AMOUNT` | `add TICKER , AMOUNT` | Add a stock |
 | `++TICKER , AMOUNT` | `add_inner ETF , AMOUNT` | Add inner holdings of an ETF |
-| `-TICKER , AMOUNT` | `sub TICKER , AMOUNT` | Remove or reduce a holding |
+| `~TICKER , AMOUNT` | `sub TICKER , AMOUNT` | Remove or reduce a holding |
+| `~~TICKER , AMOUNT` | `remove_inner ETF , AMOUNT` | Remove all inner holdings of an ETF |
 
 Examples:
 ```
 +TSLA , 10%
 ++VOO , 50%
--AAPL , ALL%
+~AAPL , ALL%
+~~QQQ , ALL%
 ```
 
 > **Note:** These shorthands only work in line form. The parenthesized form (e.g., `+(TSLA, 10%)`) is not supported.
+
+> **Note:** `~` is used instead of `-` to avoid ambiguity with the unary negation operator in the grammar.
 
 ---
 
