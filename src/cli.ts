@@ -1,14 +1,15 @@
 #!/usr/bin/env -S npx tsx
 import { existsSync, readFileSync } from "node:fs";
+import { Command } from "commander";
 import { parse, describeTokens, describeTree } from "./parse.js";
 import Interpreter from "./Interpreter.js";
 import {
-    AllTickerMetricKey,
-    PointTickerMetricKey,
-    RangedTickerMetricKey,
-    TickerResolverImp,
-    isRangedKey,
-    parsePointKey,
+	AllTickerMetricKey,
+	PointTickerMetricKey,
+	RangedTickerMetricKey,
+	TickerResolverImp,
+	isRangedKey,
+	parsePointKey,
 } from "../TickerResolver/TickerResolver.js";
 import { FmpTickerDataProvider } from "../TickerResolver/FmpTickerDataProvider.js";
 import { openNodePointCache } from "../TickerResolver/sqlite/nodeSqliteCache.js";
@@ -17,243 +18,198 @@ import { openNodePointCache } from "../TickerResolver/sqlite/nodeSqliteCache.js"
 // a file instead of the shell. Anything already in the real environment wins.
 if (existsSync(".env")) process.loadEnvFile(".env");
 
+// The CLI is a sanctioned caller of the resolver's debug view; opt in so
+// `resolver.debug()` doesn't throw. See TickerResolver.debug().
+process.env.ETF_ALLOW_DEBUG = "1";
+
 // A single entry point for exercising the pieces of the project by hand:
 //   - `run`/`parse` walk the parser + interpreter (no network),
-//   - `fetch` exercises the FMP provider and (with --resolve) the cache+resolver.
-// Deliberately dependency-free: a hand-rolled arg split keeps `npm run cli`
-// usable without pulling in a CLI framework.
+//   - `fetch` goes through the cache+resolver by default (with --provider it
+//     hits the FMP provider directly).
 
-const USAGE = `etfMaker dev CLI
-
-Usage:
-  npm run cli -- <command> [options]
-
-Commands:
-  run <file>            Parse and interpret a PortfolioScript file
-  eval "<script>"       Parse and interpret an inline script string
-  parse <file>          Tokenize and print the parse tree (no execution)
-  fetch <key>...        Fetch ticker facts from the data provider (FMP)
-  -f <key>              Shorthand for \`fetch\`  (e.g. -f "VOO.revenue")
-
-Fetch options:
-  --resolve             Go through the full resolver (cache -> provider)
-                        instead of hitting the provider directly
-  --cache <path>        SQLite cache file for --resolve (default: cache.sqlite)
-  --all                 Show every co-fetched neighbour, not just the
-                        requested metric
-  --json                Print raw JSON instead of a formatted table
-
-Environment:
-  FMP_API_KEY           API key for financialmodelingprep.com (required by fetch)
-
-Examples:
-  npm run cli -- run PortfolioScript_example
-  npm run cli -- eval "print 1 + 6"
-  npm run cli -- parse PortfolioScript_example
-  npm run cli -- fetch VOO.revenue AAPL.net_income
-  npm run cli -- -f "VOO.revenue" --resolve
-`;
-
-type Flags = {
-    resolve: boolean;
-    all: boolean;
-    json: boolean;
-    verbose: boolean;
-    cache: string;
-    positionals: string[];
+type FetchOptions = {
+	provider: boolean;
+	all: boolean;
+	json: boolean;
+	verbose: boolean;
+	cache: string;
 };
 
-function parseFlags(args: string[]): Flags {
-    const flags: Flags = {
-        resolve: false,
-        all: false,
-        json: false,
-        verbose: false,
-        cache: "cache.sqlite",
-        positionals: [],
-    };
-    for (let i = 0; i < args.length; i++) {
-        const arg = args[i];
-        switch (arg) {
-            case "--resolve":
-                flags.resolve = true;
-                break;
-            case "--all":
-                flags.all = true;
-                break;
-            case "--json":
-                flags.json = true;
-                break;
-            case "--verbose":
-            case "-v":
-                flags.verbose = true;
-                break;
-            case "--cache":
-                flags.cache = args[++i];
-                if (flags.cache === undefined) fail("--cache needs a path");
-                break;
-            default:
-                if (arg.startsWith("--")) fail(`Unknown option: ${arg}`);
-                flags.positionals.push(arg);
-        }
-    }
-    return flags;
-}
-
 function fail(message: string): never {
-    console.error(`error: ${message}`);
-    process.exit(1);
+	console.error(`error: ${message}`);
+	process.exit(1);
 }
 
 // ---- commands ----
 
 function runScript(script: string): void {
-    // The grammar terminates statements with NEWLINE; guarantee a trailing one
-    // so a file/string without a final newline doesn't trip error recovery.
-    const parsed = parse(script.endsWith("\n") ? script : script + "\n");
-    const interpreter = new Interpreter();
-    interpreter.interpret(parsed.tree);
+	// The grammar terminates statements with NEWLINE; guarantee a trailing one
+	// so a file/string without a final newline doesn't trip error recovery.
+	const parsed = parse(script.endsWith("\n") ? script : script + "\n");
+	const interpreter = new Interpreter();
+	interpreter.interpret(parsed.tree);
 }
 
-function cmdRun(flags: Flags): void {
-    const file = flags.positionals[0];
-    if (file === undefined) fail("run needs a file path");
-    runScript(readFileSync(file, "utf8"));
+function cmdParse(file: string): void {
+	const parsed = parse(readFileSync(file, "utf8"));
+	console.log("== tokens ==");
+	for (const line of describeTokens(parsed)) console.log(line);
+	console.log("\n== tree ==");
+	for (const line of describeTree(parsed)) console.log(line);
 }
 
-function cmdEval(flags: Flags): void {
-    const script = flags.positionals[0];
-    if (script === undefined) fail("eval needs a script string");
-    runScript(script);
-}
+async function cmdFetch(keys: string[], opts: FetchOptions): Promise<void> {
+	const apiKey = process.env.FMP_API_KEY;
+	if (!apiKey) fail("FMP_API_KEY is not set (export it or add it to .env)");
 
-function cmdParse(flags: Flags): void {
-    const file = flags.positionals[0];
-    if (file === undefined) fail("parse needs a file path");
-    const parsed = parse(readFileSync(file, "utf8"));
-    console.log("== tokens ==");
-    for (const line of describeTokens(parsed)) console.log(line);
-    console.log("\n== tree ==");
-    for (const line of describeTree(parsed)) console.log(line);
-}
+	const provider = new FmpTickerDataProvider({
+		apiKey,
+		verbose: opts.verbose,
+	});
 
-async function cmdFetch(flags: Flags): Promise<void> {
-    if (flags.positionals.length === 0) fail("fetch needs at least one key");
+	if (opts.provider) {
+		// Provider-direct: shows the whole document the provider fans out, which
+		// is what you want when testing "what does the server actually return".
+		for (const raw of keys) {
+			const key = raw as AllTickerMetricKey;
+			console.log(`# ${raw}  (provider-direct)`);
+			const entries = isRangedKey(key)
+				? await provider.fetch(key as RangedTickerMetricKey)
+				: await provider.fetch(key as PointTickerMetricKey);
+			printEntries(key, entries, opts);
+		}
+		return;
+	}
 
-    const apiKey = process.env.FMP_API_KEY;
-    if (!apiKey) fail("FMP_API_KEY is not set (export it or add it to .env)");
-
-    const provider = new FmpTickerDataProvider({ apiKey, verbose: flags.verbose });
-
-    if (flags.resolve) {
-        const { cache, flush, close } = await openNodePointCache(flags.cache);
-        const resolver = new TickerResolverImp(provider, cache);
-        try {
-            for (const raw of flags.positionals) {
-                const key = raw as AllTickerMetricKey;
-                console.log(`# ${raw}  (via resolver, cache ${flags.cache})`);
-                const value = isRangedKey(key)
-                    ? await resolver.getRange(key as RangedTickerMetricKey)
-                    : await resolver.get(key as PointTickerMetricKey);
-                printValue(raw, value, flags);
-            }
-        } finally {
-            flush();
-            close();
-        }
-        return;
-    }
-
-    // Provider-direct: shows the whole document the provider fans out, which is
-    // what you want when testing "what does the server actually return".
-    for (const raw of flags.positionals) {
-        const key = raw as AllTickerMetricKey;
-        console.log(`# ${raw}  (provider-direct)`);
-        const entries = isRangedKey(key)
-            ? await provider.fetch(key as RangedTickerMetricKey)
-            : await provider.fetch(key as PointTickerMetricKey);
-        printEntries(raw, key, entries, flags);
-    }
+	const { cache, flush, close } = await openNodePointCache(opts.cache);
+	const resolver = new TickerResolverImp(provider, cache);
+	try {
+		for (const raw of keys) {
+			const key = raw as AllTickerMetricKey;
+			console.log(`# ${raw}  (via resolver, cache ${opts.cache})`);
+			const value = isRangedKey(key)
+				? await resolver.getRange(key as RangedTickerMetricKey)
+				: await resolver.get(key as PointTickerMetricKey);
+			printValue(raw, value, opts);
+		}
+	} finally {
+		flush();
+		close();
+	}
 }
 
 // ---- output helpers ----
 
-function printValue(label: string, value: unknown, flags: Flags): void {
-    if (flags.json) {
-        console.log(JSON.stringify(value, null, 2));
-    } else {
-        console.log(`${label} = ${JSON.stringify(value)}`);
-    }
+function printValue(label: string, value: unknown, opts: FetchOptions): void {
+	if (opts.json) {
+		console.log(JSON.stringify(value, null, 2));
+	} else {
+		console.log(`${label} = ${JSON.stringify(value)}`);
+	}
 }
 
 function printEntries(
-    label: string,
-    key: AllTickerMetricKey,
-    entries: { key: string; value: unknown }[],
-    flags: Flags,
+	key: AllTickerMetricKey,
+	entries: { key: string; value: unknown }[],
+	opts: FetchOptions,
 ): void {
-    if (flags.json) {
-        console.log(JSON.stringify(entries, null, 2));
-        return;
-    }
+	if (opts.json) {
+		console.log(JSON.stringify(entries, null, 2));
+		return;
+	}
 
-    let shown = entries;
-    // For a point key, default to just the metric asked for (across every
-    // period the document carried); --all reveals the co-fetched neighbours.
-    if (!flags.all && !isRangedKey(key)) {
-        try {
-            const { metric } = parsePointKey(key as PointTickerMetricKey);
-            shown = entries.filter(
-                (e) => !isRangedKey(e.key as AllTickerMetricKey)
-                    && parsePointKey(e.key as PointTickerMetricKey).metric === metric,
-            );
-        } catch {
-            // Unparsable filter target: fall back to showing everything.
-        }
-    }
+	let shown = entries;
+	// For a point key, default to just the metric asked for (across every
+	// period the document carried); --all reveals the co-fetched neighbours.
+	if (!opts.all && !isRangedKey(key)) {
+		try {
+			const { metric } = parsePointKey(key as PointTickerMetricKey);
+			shown = entries.filter(
+				(e) =>
+					!isRangedKey(e.key as AllTickerMetricKey) &&
+					parsePointKey(e.key as PointTickerMetricKey).metric ===
+						metric,
+			);
+		} catch {
+			// Unparsable filter target: fall back to showing everything.
+		}
+	}
 
-    console.log(`  ${shown.length}/${entries.length} entries`);
-    for (const e of shown) {
-        const v = typeof e.value === "object" ? JSON.stringify(e.value) : e.value;
-        console.log(`  ${e.key}\t${v}`);
-    }
+	console.log(`  ${shown.length}/${entries.length} entries`);
+	for (const e of shown) {
+		const v =
+			typeof e.value === "object" ? JSON.stringify(e.value) : e.value;
+		console.log(`  ${e.key}\t${v}`);
+	}
 }
 
 // ---- dispatch ----
 
-async function main(): Promise<void> {
-    const argv = process.argv.slice(2);
-    if (argv.length === 0 || argv[0] === "-h" || argv[0] === "--help") {
-        console.log(USAGE);
-        return;
-    }
+const program = new Command();
 
-    // `-f`/`--fetch` is a top-level shorthand for the fetch command.
-    let command = argv[0];
-    let rest = argv.slice(1);
-    if (command === "-f" || command === "--fetch") command = "fetch";
+program.name("etfMaker").description("etfMaker dev CLI").showHelpAfterError();
 
-    const flags = parseFlags(rest);
+program
+	.command("run")
+	.description("Parse and interpret a PortfolioScript file")
+	.argument("<file>", "PortfolioScript file to run")
+	.action((file: string) => runScript(readFileSync(file, "utf8")));
 
-    switch (command) {
-        case "run":
-            cmdRun(flags);
-            break;
-        case "eval":
-            cmdEval(flags);
-            break;
-        case "parse":
-            cmdParse(flags);
-            break;
-        case "fetch":
-            await cmdFetch(flags);
-            break;
-        default:
-            fail(`Unknown command: ${command}\n\n${USAGE}`);
-    }
-}
+program
+	.command("eval")
+	.description("Parse and interpret an inline script string")
+	.argument("<script>", "PortfolioScript source")
+	.action((script: string) => runScript(script));
 
-main().catch((err) => {
-    console.error(err instanceof Error ? err.stack ?? err.message : err);
-    process.exit(1);
+program
+	.command("parse")
+	.description("Tokenize and print the parse tree (no execution)")
+	.argument("<file>", "PortfolioScript file to parse")
+	.action(cmdParse);
+
+program
+	.command("fetch")
+	.description("Fetch ticker facts from the data provider (FMP)")
+	.argument("<keys...>", "Ticker metric keys (e.g. VOO.revenue)")
+	.option(
+		"--provider",
+		"Hit the provider directly instead of going through the resolver (cache -> provider)",
+		false,
+	)
+	.option(
+		"--cache <path>",
+		"SQLite cache file for the resolver",
+		"cache.sqlite",
+	)
+	.option(
+		"--all",
+		"Show every co-fetched neighbour, not just the requested metric",
+		false,
+	)
+	.option("--json", "Print raw JSON instead of a formatted table", false)
+	.option("-v, --verbose", "Verbose provider logging", false)
+	.action(cmdFetch)
+	.addHelpText(
+		"after",
+		`
+Environment:
+  FMP_API_KEY           API key for financialmodelingprep.com (required)
+
+Examples:
+  npm run cli -- fetch VOO.revenue AAPL.net_income
+  npm run cli -- fetch VOO.revenue --provider`,
+	);
+
+// `-f`/`--fetch` stays a top-level shorthand for the fetch command.
+program.parseAsync(rewriteFetchShorthand(process.argv)).catch((err) => {
+	console.error(err instanceof Error ? (err.stack ?? err.message) : err);
+	process.exit(1);
 });
+
+// Map a leading `-f`/`--fetch` token to the `fetch` subcommand so the old
+// shorthand (`npm run cli -- -f "VOO.revenue"`) keeps working.
+function rewriteFetchShorthand(argv: string[]): string[] {
+	const out = argv.slice();
+	if (out[2] === "-f" || out[2] === "--fetch") out[2] = "fetch";
+	return out;
+}

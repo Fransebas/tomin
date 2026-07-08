@@ -22,24 +22,24 @@ import { PointTickerMetricKey, RangedTickerMetricKey } from "./TickerResolver";
 // One canonical (key, value) pair the provider has resolved.
 // `key` is always the fully filled-in canonical form, never an abbreviation.
 export type RangeEntry = {
-  key: RangedTickerMetricKey;
-  value: any;
+	key: RangedTickerMetricKey;
+	value: any;
 };
 
 export type PointEntry = {
-  key: PointTickerMetricKey;
-  value: any;
+	key: PointTickerMetricKey;
+	value: any;
 };
 
 export interface TickerDataProvider {
-  // Fetch the requested fact and everything co-fetched with it (its group /
-  // cache line). Returns canonical entries for the caller to persist.
-  //
-  // - Input reuses the branded key types, so a range key can't be handed to a
-  //   point endpoint by mistake.
-  // - Output includes the requested key AND its neighbours from the same
-  //   document (same ticker, same period).
-  // - Network-backed, hence async.
-  fetch(key: PointTickerMetricKey): Promise<PointEntry[]>;
-  fetch(key: RangedTickerMetricKey): Promise<RangeEntry[]>;
+	// Fetch the requested fact and everything co-fetched with it (its group /
+	// cache line). Returns canonical entries for the caller to persist.
+	//
+	// - Input reuses the branded key types, so a range key can't be handed to a
+	//   point endpoint by mistake.
+	// - Output includes the requested key AND its neighbours from the same
+	//   document (same ticker, same period).
+	// - Network-backed, hence async.
+	fetch(key: PointTickerMetricKey): Promise<PointEntry[]>;
+	fetch(key: RangedTickerMetricKey): Promise<RangeEntry[]>;
 }

@@ -26,7 +26,7 @@ import {
 	TrailerExprContext,
 	UnaryExprContext,
 	Var_declarationContext,
-	XorExprContext
+	XorExprContext,
 } from "./generated/PortfolioScriptParser.js";
 import PortfolioScriptVisitor from "./generated/PortfolioScriptVisitor.js";
 import { Callable } from "./models/Callable.js";
@@ -39,7 +39,6 @@ function tag(v: Value): string {
 }
 
 export default class Interpreter extends PortfolioScriptVisitor<Value> {
-
 	// For now we would only have a global enviroment to keep the scripts simple.
 	private globalEnviroment = new Enviroment();
 
@@ -73,9 +72,10 @@ export default class Interpreter extends PortfolioScriptVisitor<Value> {
 	// TODO: temporary stub — only handles expr_statement; other branches still throw
 	visitStatement = (ctx: StatementContext): Value => {
 		if (ctx.expr_statement()) return this.visit(ctx.expr_statement());
-		if (ctx.line_function_call()) return this.visit(ctx.line_function_call())
-		if (ctx.if_statement()) return this.visit(ctx.if_statement())
-		if (ctx.for_statement()) return this.visit(ctx.for_statement())
+		if (ctx.line_function_call())
+			return this.visit(ctx.line_function_call());
+		if (ctx.if_statement()) return this.visit(ctx.if_statement());
+		if (ctx.for_statement()) return this.visit(ctx.for_statement());
 		return null;
 	};
 
@@ -89,20 +89,26 @@ export default class Interpreter extends PortfolioScriptVisitor<Value> {
 		let callee = this.globalEnviroment.get(functionName);
 
 		if (!(callee instanceof Callable))
-			throw new Error(`Trying to call on ${callee} which is not callable`);
+			throw new Error(
+				`Trying to call on ${callee} which is not callable`,
+			);
 
 		let args: Arguments = this.visit(ctx.arguments()) as Arguments;
 
 		if (callee.arity() != args.length)
-			throw new Error(`'${functionName}' expects ${callee.arity()} arguments but got ${args.length}`);
-		
+			throw new Error(
+				`'${functionName}' expects ${callee.arity()} arguments but got ${args.length}`,
+			);
+
 		return callee.call(args);
 	};
 
 	visitIf_statement = (ctx: If_statementContext): Value => {
 		const condition = this.visit(ctx.expr());
 		if (typeof condition !== "boolean") {
-			throw new Error("Condition in if statement must evaluate to a boolean");
+			throw new Error(
+				"Condition in if statement must evaluate to a boolean",
+			);
 		}
 		if (condition) {
 			let last: Value = null;
@@ -122,7 +128,7 @@ export default class Interpreter extends PortfolioScriptVisitor<Value> {
 			last = this.visit(stmt);
 		}
 		return last;
-	}
+	};
 
 	visitFor_statement = (ctx: For_statementContext): Value => {
 		throw new Error("Not implemented");
@@ -130,22 +136,32 @@ export default class Interpreter extends PortfolioScriptVisitor<Value> {
 
 	visitChainedExpr = (ctx: ChainedExprContext): Value => {
 		return this.visit(ctx.chain_expr());
-	}
+	};
 
 	visitTrailerExpr = (ctx: TrailerExprContext): Value => {
 		let value = this.visit(ctx.atom());
 		for (const trailer of ctx.trailer_list()) {
 			if (trailer instanceof CallTrailerContext) {
 				// This manages expressions like fnct()()()
-				if (!(value instanceof Callable)) throw new Error(`Trying to call on ${value} which is not callable`);
-				let args: Arguments = this.visit(trailer.arguments()) as Arguments;
+				if (!(value instanceof Callable))
+					throw new Error(
+						`Trying to call on ${value} which is not callable`,
+					);
+				let args: Arguments = this.visit(
+					trailer.arguments(),
+				) as Arguments;
 				if (value.arity() != args.length)
-					throw new Error(`'${value}' expects ${value.arity()} arguments but got ${args.length}`);
+					throw new Error(
+						`'${value}' expects ${value.arity()} arguments but got ${args.length}`,
+					);
 				value = value.call(args);
 			} else if (trailer instanceof DotTrailerContext) {
 				// This handles expressions like obj.a.b.c.xyz
-				let name = trailer.IDENTIFIER().getText()
-				if (!(value instanceof ObjectInstance)) throw new Error(`Trying to access a non object with .${name}`)
+				let name = trailer.IDENTIFIER().getText();
+				if (!(value instanceof ObjectInstance))
+					throw new Error(
+						`Trying to access a non object with .${name}`,
+					);
 				value = value.get(name);
 			}
 		}
@@ -174,7 +190,9 @@ export default class Interpreter extends PortfolioScriptVisitor<Value> {
 				throw new Error(`Unknown operator '${op}'`);
 		}
 
-		throw new Error(`Cannot apply '${op}' to ${tag(left)} and ${tag(right)}`);
+		throw new Error(
+			`Cannot apply '${op}' to ${tag(left)} and ${tag(right)}`,
+		);
 	};
 
 	visitOfExpr = (ctx: OfExprContext): Value => {
@@ -206,8 +224,10 @@ export default class Interpreter extends PortfolioScriptVisitor<Value> {
 		}
 
 		// TODO improve this error message to include types and values.
-		throw new Error(`Cannot apply unary - to ${tag(value)} since it's not a number`);
-	}
+		throw new Error(
+			`Cannot apply unary - to ${tag(value)} since it's not a number`,
+		);
+	};
 
 	visitEqualityExpr = (ctx: EqualityExprContext): Value => {
 		const left = this.visit(ctx.expr(0));
@@ -254,30 +274,45 @@ export default class Interpreter extends PortfolioScriptVisitor<Value> {
 				throw new Error(`Unknown operator '${op}'`);
 		}
 
-		throw new Error(`Cannot apply '${op}' to ${tag(left)} and ${tag(right)}`);
+		throw new Error(
+			`Cannot apply '${op}' to ${tag(left)} and ${tag(right)}`,
+		);
 	};
 
 	visitComparisonExpr = (ctx: ComparisonExprContext): Value => {
 		const left = this.visit(ctx.expr(0));
 		const right = this.visit(ctx.expr(1));
 		const op = ctx._op.text;
-		if ((typeof left === "number" && typeof right === "number") || typeof left === "string" && typeof right === "string") {
+		if (
+			(typeof left === "number" && typeof right === "number") ||
+			(typeof left === "string" && typeof right === "string")
+		) {
 			switch (op) {
-				case ">": return left > right;
-				case ">=": return left >= right;
-				case "<": return left < right;
-				case "<=": return left <= right;
+				case ">":
+					return left > right;
+				case ">=":
+					return left >= right;
+				case "<":
+					return left < right;
+				case "<=":
+					return left <= right;
 			}
 		}
 		if (left instanceof Percentage && right instanceof Percentage) {
 			switch (op) {
-				case ">": return left.getValue() > right.getValue();
-				case ">=": return left.getValue() >= right.getValue();
-				case "<": return left.getValue() < right.getValue();
-				case "<=": return left.getValue() <= right.getValue();
+				case ">":
+					return left.getValue() > right.getValue();
+				case ">=":
+					return left.getValue() >= right.getValue();
+				case "<":
+					return left.getValue() < right.getValue();
+				case "<=":
+					return left.getValue() <= right.getValue();
 			}
 		}
-		throw new Error(`Cannot apply '${op}' to ${tag(left)} and ${tag(right)}`);
+		throw new Error(
+			`Cannot apply '${op}' to ${tag(left)} and ${tag(right)}`,
+		);
 	};
 
 	visitXorExpr = (ctx: XorExprContext): Value => {
@@ -295,7 +330,6 @@ export default class Interpreter extends PortfolioScriptVisitor<Value> {
 		const right = this.visit(ctx.expr(1));
 		if (typeof left === "boolean" && typeof right === "boolean")
 			return left && right;
-
 
 		throw new Error(`Cannot apply 'and' to ${tag(left)} and ${tag(right)}`);
 	};
@@ -317,8 +351,7 @@ export default class Interpreter extends PortfolioScriptVisitor<Value> {
 
 	visitPercentageExpr = (ctx: PercentageExprContext): Value => {
 		let value = this.visit(ctx.atom());
-		if (typeof value == "number")
-			return new Percentage(value);
+		if (typeof value == "number") return new Percentage(value);
 		throw new Error(`Can't make percentage of ${value}`);
 	};
 
@@ -338,7 +371,6 @@ export default class Interpreter extends PortfolioScriptVisitor<Value> {
 		}
 		return args;
 	};
-
 
 	// Atom visitors.
 

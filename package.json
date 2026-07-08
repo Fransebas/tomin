@@ -9,14 +9,17 @@
     "cli": "tsx src/cli.ts",
     "playground": "tsx src/playground.ts",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "format": "prettier --write \"{src,TickerResolver}/**/*.ts\""
   },
   "dependencies": {
     "@sqlite.org/sqlite-wasm": "^3.53.0-build1",
-    "antlr4": "^4.13.2"
+    "antlr4": "^4.13.2",
+    "commander": "^15.0.0"
   },
   "devDependencies": {
     "@types/node": "^26.0.1",
+    "prettier": "^3.9.4",
     "tsx": "^4.22.4",
     "typescript": "^6.0.3",
     "vitest": "^4.1.9"

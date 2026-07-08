@@ -7,74 +7,85 @@ import { fundamentalsKey, priceRangeKey } from "../TickerResolver";
 import { openNodePointCache, type NodePointCache } from "./nodeSqliteCache";
 
 describe("SqliteTickerCache (point metrics)", () => {
-  let opened: NodePointCache | undefined;
+	let opened: NodePointCache | undefined;
 
-  afterEach(() => {
-    opened?.close();
-    opened = undefined;
-  });
+	afterEach(() => {
+		opened?.close();
+		opened = undefined;
+	});
 
-  it("misses on an unknown key", async () => {
-    opened = await openNodePointCache();
-    const res = await opened.cache.get(fundamentalsKey("VOO", "revenue", "2026Q3"));
-    expect(res.status).toBe(CacheResponseStatus.MISS);
-  });
+	it("misses on an unknown key", async () => {
+		opened = await openNodePointCache();
+		const res = await opened.cache.get(
+			fundamentalsKey("VOO", "revenue", "2026Q3"),
+		);
+		expect(res.status).toBe(CacheResponseStatus.MISS);
+	});
 
-  it("returns a stored value on hit, round-tripping the JSON value", async () => {
-    opened = await openNodePointCache();
-    const key = fundamentalsKey("VOO", "revenue", "2026Q3");
-    await opened.cache.put({ key, value: { amount: 1234, currency: "USD" } });
+	it("returns a stored value on hit, round-tripping the JSON value", async () => {
+		opened = await openNodePointCache();
+		const key = fundamentalsKey("VOO", "revenue", "2026Q3");
+		await opened.cache.put({
+			key,
+			value: { amount: 1234, currency: "USD" },
+		});
 
-    const res = await opened.cache.get(key);
-    expect(res.status).toBe(CacheResponseStatus.HIT);
-    expect(res.value).toEqual({ amount: 1234, currency: "USD" });
-  });
+		const res = await opened.cache.get(key);
+		expect(res.status).toBe(CacheResponseStatus.HIT);
+		expect(res.value).toEqual({ amount: 1234, currency: "USD" });
+	});
 
-  it("upserts: a second put for the same key overwrites", async () => {
-    opened = await openNodePointCache();
-    const key = fundamentalsKey("AAPL", "net_income", "2026Q1");
-    await opened.cache.put({ key, value: 100 });
-    await opened.cache.put({ key, value: 200 });
+	it("upserts: a second put for the same key overwrites", async () => {
+		opened = await openNodePointCache();
+		const key = fundamentalsKey("AAPL", "net_income", "2026Q1");
+		await opened.cache.put({ key, value: 100 });
+		await opened.cache.put({ key, value: 200 });
 
-    const res = await opened.cache.get(key);
-    expect(res.value).toBe(200);
-  });
+		const res = await opened.cache.get(key);
+		expect(res.value).toBe(200);
+	});
 
-  it("treats an abbreviated key (no period) as a miss", async () => {
-    opened = await openNodePointCache();
-    const res = await opened.cache.get(fundamentalsKey("VOO", "revenue"));
-    expect(res.status).toBe(CacheResponseStatus.MISS);
-  });
+	it("treats an abbreviated key (no period) as a miss", async () => {
+		opened = await openNodePointCache();
+		const res = await opened.cache.get(fundamentalsKey("VOO", "revenue"));
+		expect(res.status).toBe(CacheResponseStatus.MISS);
+	});
 
-  it("ignores ranged entries on put and misses on getRange", async () => {
-    opened = await openNodePointCache();
-    const put = await opened.cache.put({
-      key: priceRangeKey("VOO", "price", "2022-07-09", "2022-07-12", "daily"),
-      value: [1, 2, 3],
-    });
-    expect(put.error).toBeUndefined();
+	it("ignores ranged entries on put and misses on getRange", async () => {
+		opened = await openNodePointCache();
+		const put = await opened.cache.put({
+			key: priceRangeKey(
+				"VOO",
+				"price",
+				"2022-07-09",
+				"2022-07-12",
+				"daily",
+			),
+			value: [1, 2, 3],
+		});
+		expect(put.error).toBeUndefined();
 
-    const res = await opened.cache.getRange(priceRangeKey("VOO", "price"));
-    expect(res.status).toBe(CacheResponseStatus.MISS);
-  });
+		const res = await opened.cache.getRange(priceRangeKey("VOO", "price"));
+		expect(res.status).toBe(CacheResponseStatus.MISS);
+	});
 
-  it("persists across a flush + reopen", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "ticker-cache-"));
-    const path = join(dir, "cache.sqlite");
-    const key = fundamentalsKey("BND", "revenue", "2025Q4");
-    try {
-      const first = await openNodePointCache(path);
-      await first.cache.put({ key, value: 42 });
-      first.flush();
-      first.close();
+	it("persists across a flush + reopen", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "ticker-cache-"));
+		const path = join(dir, "cache.sqlite");
+		const key = fundamentalsKey("BND", "revenue", "2025Q4");
+		try {
+			const first = await openNodePointCache(path);
+			await first.cache.put({ key, value: 42 });
+			first.flush();
+			first.close();
 
-      const second = await openNodePointCache(path);
-      const res = await second.cache.get(key);
-      second.close();
-      expect(res.status).toBe(CacheResponseStatus.HIT);
-      expect(res.value).toBe(42);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
+			const second = await openNodePointCache(path);
+			const res = await second.cache.get(key);
+			second.close();
+			expect(res.status).toBe(CacheResponseStatus.HIT);
+			expect(res.value).toBe(42);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
 });
