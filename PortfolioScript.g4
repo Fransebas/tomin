@@ -66,7 +66,7 @@ arguments: expr (COMMA expr)*;
 
 // Lexer i.e. Tokens
 
-IDENTIFIER: LETTER (LETTER | UNICODE_DIGIT)*;
+IDENTIFIER: LETTER (LETTER | UNICODE_DIGIT)* '%'?;
 
 L_PAREN: '(';
 R_PAREN: ')';

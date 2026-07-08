@@ -22,12 +22,12 @@ print
 
 print LEFT%
 
-add PLTR , PLTR.REV / $TOTAL.REV
+add PLTR , PLTR.revenue / $TOTAL.revenue
 
-$CURRERNT_REV = $TOTAL.REV
+current_revenue = $TOTAL.revenue
 
-for $STOCK in inner( QQQ ):
-    if $STOCK.REV > $CURRERNT_REV:
-        print "Stock: " + $STOCK.NAME + " has revenue: " + $STOCK.REV
-    print $STOCK
+for stock in inner( QQQ ):
+    if stock.revenue > current_revenue:
+        print "Stock: " + stock.name + " has revenue: " + $STOCK.revenue
+    print stock
 end

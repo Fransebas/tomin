@@ -31,7 +31,7 @@ import {
 import PortfolioScriptVisitor from "./generated/PortfolioScriptVisitor.js";
 import { Callable } from "./models/Callable.js";
 import { Percentage } from "./models/Percentage.js";
-import { PortfolioInstance } from "./models/PortfolioInstance.js";
+import { ObjectInstance } from "./models/ObjectInstance.js";
 import { Arguments, Value } from "./models/Value.js";
 
 function tag(v: Value): string {
@@ -145,7 +145,7 @@ export default class Interpreter extends PortfolioScriptVisitor<Value> {
 			} else if (trailer instanceof DotTrailerContext) {
 				// This handles expressions like obj.a.b.c.xyz
 				let name = trailer.IDENTIFIER().getText()
-				if (!(value instanceof PortfolioInstance)) throw new Error(`Trying to access a non object with .${name}`)
+				if (!(value instanceof ObjectInstance)) throw new Error(`Trying to access a non object with .${name}`)
 				value = value.get(name);
 			}
 		}

@@ -1,0 +1,223 @@
+// ---- Branded key types ----
+// Two distinct brands: a point key (get) and a range key (getRange).
+
+import { CacheEntry, CacheResponseStatus, TickerCache } from "./TickerCache";
+import { TickerDataProvider } from "./TickerDataProvider";
+
+// Same underlying string, but the types keep them from being mixed up.
+export type PointTickerMetricKey = string & { readonly __brand: "CacheKey" };
+export type RangedTickerMetricKey = string & { readonly __brand: "RangedCacheKey" };
+
+// ---- Types for the closed-set segments ----
+export type Granularity = "daily" | "weekly" | "monthly";
+
+// ---- Basic validators (expand these later) ----
+function assertTicker(t: string): void {
+  if (!/^[A-Z][A-Z_]*$/.test(t)) throw new Error(`Bad ticker: ${t}`);
+}
+
+function assertMetric(m: string): void {
+  if (!/^[a-z_]+$/.test(m)) throw new Error(`Bad metric: ${m}`);
+}
+
+function assertQuarter(p: string): void {
+  if (!/^\d{4}Q[1-4]$/.test(p)) throw new Error(`Bad period: ${p}`);
+}
+
+function assertISODate(d: string): void {
+  // structural check only; real calendar validity is a later concern
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) throw new Error(`Bad date: ${d}`);
+}
+
+// ---- Point key: e.g. VOO.revenue.2026Q3  or  VOO.revenue ----
+export function fundamentalsKey(
+  ticker: string,
+  metric: string,
+  period?: string,
+): PointTickerMetricKey {
+  assertTicker(ticker);
+  assertMetric(metric);
+  if (period !== undefined) assertQuarter(period);
+
+  let key = `${ticker}.${metric}`;
+  if (period !== undefined) key += `.${period}`;
+  return key as PointTickerMetricKey;
+}
+
+export type ParsedPointKey = {
+  ticker: string;
+  metric: string;
+  // Undefined for an abbreviated key (`VOO.revenue`); the resolver fills the
+  // default period during canonicalization, so the cache treats it as unknown.
+  period?: string;
+};
+
+// Inverse of `priceRangeKey`. Kept here (not in TickerResolver) because only a
+// provider needs to take a range key apart; the cache stores it whole.
+// Format: @<ticker>.<metric>[.<granularity>][.<from>.to.<to>]
+export type ParsedRangeKey = {
+  ticker: string;
+  metric: string;
+  granularity?: Granularity;
+  from?: string;
+  to?: string;
+};
+
+export function parseRangeKey(key: RangedTickerMetricKey): ParsedRangeKey {
+  let raw = (key as string).slice(1); // drop the leading `@`
+  let from: string | undefined;
+  let to: string | undefined;
+
+  // The literal `.to.` separates the bounds; split on it first so date dots
+  // don't confuse the head parsing.
+  const toIdx = raw.indexOf(".to.");
+  if (toIdx !== -1) {
+    to = raw.slice(toIdx + ".to.".length);
+    const beforeTo = raw.slice(0, toIdx);
+    const lastDot = beforeTo.lastIndexOf(".");
+    from = beforeTo.slice(lastDot + 1);
+    raw = beforeTo.slice(0, lastDot);
+  }
+
+  const [ticker, metric, granularity] = raw.split(".");
+  if (!ticker || !metric) {
+    throw new Error(`Malformed range key: ${key}`);
+  }
+  return {
+    ticker,
+    metric,
+    granularity: granularity as Granularity | undefined,
+    from,
+    to,
+  };
+}
+
+
+// Inverse of `fundamentalsKey`: splits a point key back into its segments and
+// validates each one, so a malformed key fails here rather than deeper in a
+// backing store. Lives next to the constructor on purpose — the two are the
+// only places that know the on-the-wire segment layout of a point key.
+export function parsePointKey(key: PointTickerMetricKey): ParsedPointKey {
+  const segments = (key as string).split(".");
+  if (segments.length < 2 || segments.length > 3) {
+    throw new Error(`Malformed point key: ${key}`);
+  }
+  const [ticker, metric, period] = segments;
+  assertTicker(ticker);
+  assertMetric(metric);
+  if (period !== undefined) assertQuarter(period);
+  return { ticker, metric, period };
+}
+
+// ---- Range key: e.g. @VOO.price.daily.2022-07-09.to.2022-07-12  or  @VOO.price ----
+export function priceRangeKey(
+  ticker: string,
+  metric: string,
+  from?: string,
+  to?: string,
+  granularity?: Granularity,
+): RangedTickerMetricKey {
+  assertTicker(ticker);
+  assertMetric(metric);
+  if (from !== undefined) assertISODate(from);
+  if (to !== undefined) assertISODate(to);
+  if (from !== undefined && to !== undefined && from > to) {
+    throw new Error(`Range reversed: ${from} > ${to}`);
+  }
+
+  let key = `@${ticker}.${metric}`;
+  if (granularity !== undefined) key += `.${granularity}`;
+  if (from !== undefined && to !== undefined) key += `.${from}.to.${to}`;
+  return key as RangedTickerMetricKey;
+}
+
+export type AllTickerMetricKey = PointTickerMetricKey | RangedTickerMetricKey;
+
+// ---- Key kind guards ----
+// The `@` prefix is the single runtime witness of a ranged key (see
+// `priceRangeKey`). Keep that convention here only, so callers never
+// re-hardcode it and a format change is a one-line edit.
+export function isRangedKey(
+  key: AllTickerMetricKey,
+): key is RangedTickerMetricKey {
+  return key.startsWith("@");
+}
+
+export function isPointKey(
+  key: AllTickerMetricKey,
+): key is PointTickerMetricKey {
+  return !isRangedKey(key);
+}
+
+// The front door the script talks to when it needs a fact about a ticker.
+//
+// Modelled on a DNS resolver: it takes a key and returns the fact, hiding where
+// the answer came from. It is expected to be efficient — backed by a cache so
+// repeated lookups don't re-fetch, which is what keeps a script from taking
+// forever every run.
+//
+// It is layered: the client holds one and the server holds one. On a miss a
+// resolver recurses to the tier upstream (client -> server -> origin), and
+// every tier presents this same interface, so a caller never knows which layer
+// actually answered. Abbreviated keys are canonicalized along the way
+// (`VOO.revenue` -> `VOO.revenue.2026Q3`).
+export interface TickerResolver {
+  get(key: PointTickerMetricKey): Promise<any>;
+  getRange(key: RangedTickerMetricKey): Promise<any>;
+  getBatch(keys: AllTickerMetricKey[]): Promise<any>;
+}
+
+export function resolveKeyDefaults(key: PointTickerMetricKey): PointTickerMetricKey;
+export function resolveKeyDefaults(key: RangedTickerMetricKey): RangedTickerMetricKey;
+export function resolveKeyDefaults(key: AllTickerMetricKey): AllTickerMetricKey {
+  if (isRangedKey(key)) {
+    // TODO
+    return key;
+  }
+  // TODO
+  return key;
+}
+
+export class TickerResolverImp implements TickerResolver {
+
+  constructor(
+    private provider: TickerDataProvider,
+    private cache: TickerCache,
+  ) { }
+
+  async get(key: PointTickerMetricKey) {
+    key = resolveKeyDefaults(key);
+    let cacheResponse = await this.cache.get(key);
+    if (cacheResponse.status === CacheResponseStatus.HIT) {
+      return cacheResponse.value;
+    }
+    if (cacheResponse.status === CacheResponseStatus.ERROR) {
+      // TODO: for now errors are simply pass-through. We should hanlde each case.
+      console.error(`Cache error for key ${key}: ${cacheResponse.error}`);
+    }
+    let entries = await this.provider.fetch(key)
+    let hasKey = false;
+    let value = undefined;
+    for (const entry of entries) {
+      if (entry.key === key) {
+        hasKey = true;
+        value = entry.value;
+      }
+      let response = await this.cache.put(entry);
+      if (response.error) {
+        console.error(`Cache put error for key ${entry.key}: ${response.error}`);
+      }
+    }
+    if (hasKey) {
+      return value;
+    }
+    throw new Error(`Provider did not return the requested key: ${key}`);
+
+  }
+  async getRange(key: RangedTickerMetricKey) {
+    throw new Error("Method not implemented.");
+  }
+  async getBatch(keys: (PointTickerMetricKey | RangedTickerMetricKey)[]) {
+    throw new Error("Method not implemented.");
+  }
+}
