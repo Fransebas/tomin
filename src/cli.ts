@@ -1,8 +1,10 @@
 #!/usr/bin/env -S npx tsx
-import { existsSync, readFileSync } from "node:fs";
 import { Command } from "commander";
-import { parse, describeTokens, describeTree } from "./parse.js";
-import Interpreter from "./Interpreter.js";
+import { existsSync, readFileSync } from "node:fs";
+import type {
+	CacheResponse,
+	CacheResponseEntry,
+} from "../TickerResolver/TickerCache.js";
 import {
 	AllTickerMetricKey,
 	PointTickerMetricKey,
@@ -11,8 +13,10 @@ import {
 	isRangedKey,
 	parsePointKey,
 } from "../TickerResolver/TickerResolver.js";
-import { FmpTickerDataProvider } from "../TickerResolver/FmpTickerDataProvider.js";
+import { createProvider } from "../TickerResolver/providers/index.js";
 import { openNodePointCache } from "../TickerResolver/sqlite/nodeSqliteCache.js";
+import Interpreter from "./Interpreter.js";
+import { describeTokens, describeTree, parse } from "./parse.js";
 
 // Load a project-root .env (git-ignored) so FMP_API_KEY and friends can live in
 // a file instead of the shell. Anything already in the real environment wins.
@@ -29,6 +33,7 @@ process.env.ETF_ALLOW_DEBUG = "1";
 
 type FetchOptions = {
 	provider: boolean;
+	source: string;
 	all: boolean;
 	json: boolean;
 	verbose: boolean;
@@ -59,13 +64,7 @@ function cmdParse(file: string): void {
 }
 
 async function cmdFetch(keys: string[], opts: FetchOptions): Promise<void> {
-	const apiKey = process.env.FMP_API_KEY;
-	if (!apiKey) fail("FMP_API_KEY is not set (export it or add it to .env)");
-
-	const provider = new FmpTickerDataProvider({
-		apiKey,
-		verbose: opts.verbose,
-	});
+	const provider = createProvider(opts.source, opts.verbose);
 
 	if (opts.provider) {
 		// Provider-direct: shows the whole document the provider fans out, which
@@ -98,14 +97,188 @@ async function cmdFetch(keys: string[], opts: FetchOptions): Promise<void> {
 	}
 }
 
+type CacheOptions = {
+	source: string;
+	json: boolean;
+	verbose: boolean;
+	cache: string;
+};
+
+// Query the cache tier directly through the resolver's debug view. Unlike
+// `fetch`, this never falls through to the provider: a miss stays a miss, so
+// you can see exactly what the cache does (and doesn't) hold.
+async function cmdCache(keys: string[], opts: CacheOptions): Promise<void> {
+	const provider = createProvider(opts.source, opts.verbose);
+
+	const { cache, flush, close } = await openNodePointCache(opts.cache);
+	const resolver = new TickerResolverImp(provider, cache);
+	// Reach past the resolver to the raw cache tier. The debug view is gated on
+	// ETF_ALLOW_DEBUG, which the CLI opts into at startup.
+	const debug = resolver.debug();
+	try {
+		// Collect every row first so the columns can be padded to a shared width;
+		// aligning needs to know the widest cell before anything is printed.
+		const rows: string[][] = [];
+		for (const raw of keys) {
+			const key = raw as AllTickerMetricKey;
+			const response = isRangedKey(key)
+				? await debug.cache.getRange(key as RangedTickerMetricKey)
+				: await debug.cache.get(key as PointTickerMetricKey);
+			if (opts.json) {
+				console.log(JSON.stringify(response, null, 2));
+			} else if (response.entries.length === 0) {
+				// A MISS/ERROR has no entries; still emit a row so the status shows.
+				rows.push(cacheRow(raw, response, undefined));
+			} else {
+				// One row per entry (a wildcard `all` hit yields several), labelled by
+				// that entry's concrete key.
+				for (const entry of response.entries) {
+					rows.push(cacheRow(entry.key, response, entry));
+				}
+			}
+		}
+		if (!opts.json) printAlignedTable(rows);
+	} finally {
+		flush();
+		close();
+	}
+}
+
+// Remove keys from the cache tier directly through the resolver's debug view.
+// Like `cmdCache`, this never touches the provider — it only drops what the
+// cache holds. Each key reports how many stored facts it removed (the `all`
+// wildcard can drop several; a plain point key drops at most one).
+async function cmdCacheDelete(
+	keys: string[],
+	opts: CacheOptions,
+): Promise<void> {
+	const provider = createProvider(opts.source, opts.verbose);
+
+	const { cache, flush, close } = await openNodePointCache(opts.cache);
+	const resolver = new TickerResolverImp(provider, cache);
+	const debug = resolver.debug();
+	try {
+		for (const raw of keys) {
+			const key = raw as AllTickerMetricKey;
+			const response = await debug.cache.delete(key);
+			if (opts.json) {
+				console.log(JSON.stringify({ key: raw, ...response }, null, 2));
+			} else if (response.error) {
+				console.log(`${raw}: error: ${response.error}`);
+			} else {
+				console.log(`${raw}: deleted ${response.deleted}`);
+			}
+		}
+	} finally {
+		flush();
+		close();
+	}
+}
+
 // ---- output helpers ----
 
-function printValue(label: string, value: unknown, opts: FetchOptions): void {
+function printValue(
+	label: string,
+	value: unknown,
+	opts: { json: boolean },
+): void {
 	if (opts.json) {
 		console.log(JSON.stringify(value, null, 2));
 	} else {
 		console.log(`${label} = ${JSON.stringify(value)}`);
 	}
+}
+
+// Turn one retrieved entry into an aligned table row (cells joined later so the
+// columns share a width). Layout, once padded:
+//   AAPL.revenue.2099Q1  | miss | null        | 2026-07-08T17:50:22.480Z
+// `status`/`error` come from the response; `value`/`timestamp` from the entry.
+// A MISS/ERROR has no entry, so the value/timestamp cells read empty. The value
+// cell carries every retrieved field — a scalar prints raw, an object as
+// `field=value` pairs. `--json` bypasses this and emits the raw response.
+function cacheRow(
+	label: string,
+	response: CacheResponse,
+	entry: CacheResponseEntry | undefined,
+): string[] {
+	const cells = [
+		label,
+		response.status,
+		formatValue(entry?.value),
+		formatTimestamp(entry?.timestamp ?? 0),
+	];
+	if (response.error !== undefined) cells.push(`error: ${response.error}`);
+	return cells;
+}
+
+// Print rows as a ` | `-separated table, left-padding every column except the
+// last to the widest cell in that column so everything lines up. Rows may have
+// differing cell counts (an error tacks on an extra cell); a missing cell pads
+// to empty.
+function printAlignedTable(rows: string[][]): void {
+	if (rows.length === 0) return;
+	const columns = Math.max(...rows.map((r) => r.length));
+	const widths: number[] = [];
+	for (let c = 0; c < columns; c++) {
+		widths[c] = Math.max(...rows.map((r) => (r[c] ?? "").length));
+	}
+	for (const row of rows) {
+		const line = row
+			.map((cell, c) =>
+				c === row.length - 1 ? cell : cell.padEnd(widths[c]),
+			)
+			.join(" | ");
+		console.log(line);
+	}
+}
+
+// Collapse a stored value into one line for the compact table. A miss/absent
+// value reads `null`; a scalar prints raw; an object/array flattens to
+// `path=value` pairs so every field still shows without wrapping to new lines.
+function formatValue(value: unknown): string {
+	if (value === undefined || value === null) return "null";
+	const rows = flatten(value);
+	if (rows.length === 1 && rows[0][0] === "value") return rows[0][1];
+	return rows.map(([path, v]) => `${path}=${v}`).join(", ");
+}
+
+// Render a stored timestamp (ms since epoch) as an ISO string, tolerating the
+// missing/zero timestamps a MISS carries.
+function formatTimestamp(ms: number): string {
+	if (!ms) return "-";
+	return new Date(ms).toISOString();
+}
+
+// Flatten a stored value into `[path, scalar]` rows so nested objects/arrays
+// each land on their own line. A scalar value yields a single `value` row.
+function flatten(
+	value: unknown,
+	prefix = "",
+): Array<[string, string]> {
+	if (value === null || typeof value !== "object") {
+		return [[prefix || "value", formatScalar(value)]];
+	}
+	const rows: Array<[string, string]> = [];
+	const entries: Array<[string, unknown]> = Array.isArray(value)
+		? value.map((v, i) => [`[${i}]`, v])
+		: Object.entries(value as Record<string, unknown>);
+	if (entries.length === 0) {
+		return [[prefix || "value", Array.isArray(value) ? "[]" : "{}"]];
+	}
+	for (const [k, v] of entries) {
+		const path = prefix
+			? k.startsWith("[")
+				? `${prefix}${k}`
+				: `${prefix}.${k}`
+			: k;
+		rows.push(...flatten(v, path));
+	}
+	return rows;
+}
+
+function formatScalar(value: unknown): string {
+	if (typeof value === "string") return value;
+	return String(value);
 }
 
 function printEntries(
@@ -128,7 +301,7 @@ function printEntries(
 				(e) =>
 					!isRangedKey(e.key as AllTickerMetricKey) &&
 					parsePointKey(e.key as PointTickerMetricKey).metric ===
-						metric,
+					metric,
 			);
 		} catch {
 			// Unparsable filter target: fall back to showing everything.
@@ -169,8 +342,13 @@ program
 
 program
 	.command("fetch")
-	.description("Fetch ticker facts from the data provider (FMP)")
+	.description("Fetch ticker facts from a data provider (FMP or Alpha Vantage)")
 	.argument("<keys...>", "Ticker metric keys (e.g. VOO.revenue)")
+	.option(
+		"--source <name>",
+		"Data provider to use: fmp | alphavantage",
+		"fmp",
+	)
 	.option(
 		"--provider",
 		"Hit the provider directly instead of going through the resolver (cache -> provider)",
@@ -192,12 +370,69 @@ program
 	.addHelpText(
 		"after",
 		`
-Environment:
-  FMP_API_KEY           API key for financialmodelingprep.com (required)
+Environment (set the one matching --source):
+  FMP_API_KEY           API key for financialmodelingprep.com (--source fmp)
+  ALPHAVANTAGE_API_KEY  API key for alphavantage.co       (--source alphavantage)
 
 Examples:
   npm run cli -- fetch VOO.revenue AAPL.net_income
-  npm run cli -- fetch VOO.revenue --provider`,
+  npm run cli -- fetch VOO.revenue --provider
+  npm run cli -- fetch IBM.net_income --source alphavantage --provider`,
+	);
+
+program
+	.command("cache")
+	.description("Query the cache tier directly (no provider fallback)")
+	.argument("<keys...>", "Ticker metric keys (e.g. VOO.revenue)")
+	.option(
+		"--source <name>",
+		"Data provider whose key to require: fmp | alphavantage",
+		"fmp",
+	)
+	.option(
+		"--cache <path>",
+		"SQLite cache file to query",
+		"cache.sqlite",
+	)
+	.option("--json", "Print raw JSON instead of a formatted line", false)
+	.option("-v, --verbose", "Verbose provider logging", false)
+	.action(cmdCache)
+	.addHelpText(
+		"after",
+		`
+A cache HIT prints the stored value; a MISS/ERROR prints the status without
+touching the provider.
+
+Examples:
+  npm run cli -- cache VOO.revenue
+  npm run cli -- cache VOO.revenue --cache cache.sqlite --json`,
+	);
+
+program
+	.command("delete")
+	.alias("rm")
+	.description("Remove keys from the cache tier (no provider fallback)")
+	.argument("<keys...>", "Ticker metric keys (e.g. VOO.revenue.2026Q3)")
+	.option(
+		"--source <name>",
+		"Data provider whose key to require: fmp | alphavantage",
+		"fmp",
+	)
+	.option("--cache <path>", "SQLite cache file to modify", "cache.sqlite")
+	.option("--json", "Print raw JSON instead of a formatted line", false)
+	.option("-v, --verbose", "Verbose provider logging", false)
+	.action(cmdCacheDelete)
+	.addHelpText(
+		"after",
+		`
+Prints how many stored facts each key removed. A point key removes at most one;
+the \`all\` metric wildcard (e.g. VOO.all.2026Q3) removes every metric held for
+that ticker+period. Abbreviated keys (no period) and ranged keys are rejected /
+no-ops, matching the cache's read side.
+
+Examples:
+  npm run cli -- delete VOO.revenue.2026Q3
+  npm run cli -- rm VOO.all.2026Q3 --cache cache.sqlite`,
 	);
 
 // `-f`/`--fetch` stays a top-level shorthand for the fetch command.

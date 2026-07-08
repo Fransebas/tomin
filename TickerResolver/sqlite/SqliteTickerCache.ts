@@ -1,12 +1,15 @@
 import type { Database } from "@sqlite.org/sqlite-wasm";
 import {
+	AllTickerMetricKey,
 	PointTickerMetricKey,
 	RangedTickerMetricKey,
+	fundamentalsKey,
 	isRangedKey,
 	parsePointKey,
 } from "../TickerResolver";
 import {
-	CacheEntry,
+	CacheDeleteResponse,
+	WriteEntry,
 	CachePutResponse,
 	CacheResponse,
 	CacheResponseStatus,
@@ -29,6 +32,12 @@ CREATE TABLE IF NOT EXISTS point_metric (
   PRIMARY KEY (ticker, metric, period)
 ) WITHOUT ROWID;
 `;
+
+// The `all` metric is not a stored fact but a wildcard: `AAPL.all.2026Q1` asks
+// for every metric held for that ticker in that period, returned as a
+// { metric: value } map. It is never written (a provider hands back concrete
+// metrics), so it only ever appears on the read path.
+const ALL_METRICS = "all";
 
 // A TickerCache backed by SQLite (sqlite-wasm), point metrics only for now.
 //
@@ -55,10 +64,32 @@ export class SqliteTickerCache implements TickerCache {
 				// default period. Canonicalization is its job, not the cache's (yet), so
 				// report a miss rather than guessing which period the caller meant.
 				return {
-					key,
 					status: CacheResponseStatus.ERROR,
-					timestamp,
-					error: "Abbreviated key has no period, cache doesn't support abbreviations",
+					error:
+						"Abbreviated key has no period, cache doesn't support abbreviations",
+					entries: [],
+				};
+			}
+			if (metric === ALL_METRICS) {
+				// Wildcard read: expand into one entry per metric stored for this
+				// ticker+period, each keyed by its own canonical point key so a caller
+				// can treat every entry exactly like a plain point HIT. An empty result
+				// is a MISS with no entries — the caller can't tell "no metrics cached"
+				// from "wrong period" any other way.
+				const rows = this.db.selectObjects(
+					"SELECT metric, value FROM point_metric WHERE ticker=$t AND period=$p",
+					{ $t: ticker, $p: period },
+				);
+				if (rows.length === 0) {
+					return { status: CacheResponseStatus.MISS, entries: [] };
+				}
+				return {
+					status: CacheResponseStatus.HIT,
+					entries: rows.map((r) => ({
+						key: fundamentalsKey(ticker, r.metric as string, period),
+						timestamp,
+						value: JSON.parse(r.value as string),
+					})),
 				};
 			}
 			const row = this.db.selectObject(
@@ -66,20 +97,17 @@ export class SqliteTickerCache implements TickerCache {
 				{ $t: ticker, $m: metric, $p: period },
 			);
 			if (row === undefined) {
-				return { key, status: CacheResponseStatus.MISS, timestamp };
+				return { status: CacheResponseStatus.MISS, entries: [] };
 			}
 			return {
-				key,
 				status: CacheResponseStatus.HIT,
-				timestamp,
-				value: JSON.parse(row.value as string),
+				entries: [{ key, timestamp, value: JSON.parse(row.value as string) }],
 			};
 		} catch (error) {
 			return {
-				key,
 				status: CacheResponseStatus.ERROR,
-				timestamp,
 				error: (error as Error).message,
+				entries: [],
 			};
 		}
 	}
@@ -88,10 +116,10 @@ export class SqliteTickerCache implements TickerCache {
 		// Range caching is deferred. Report a miss (not an error) so once the
 		// resolver's getRange is wired up it can fall through to the provider
 		// instead of treating the unimplemented store as a hard failure.
-		return { key, status: CacheResponseStatus.MISS, timestamp: Date.now() };
+		return { status: CacheResponseStatus.MISS, entries: [] };
 	}
 
-	async put(entry: CacheEntry): Promise<CachePutResponse> {
+	async put(entry: WriteEntry): Promise<CachePutResponse> {
 		try {
 			if (isRangedKey(entry.key)) {
 				// Silently ignore ranged entries so a mixed provider batch (a point
@@ -125,6 +153,41 @@ export class SqliteTickerCache implements TickerCache {
 			return {};
 		} catch (error) {
 			return { error: (error as Error).message };
+		}
+	}
+
+	async delete(key: AllTickerMetricKey): Promise<CacheDeleteResponse> {
+		try {
+			if (isRangedKey(key)) {
+				// Ranged facts aren't stored yet (see `put`/`getRange`), so there's
+				// nothing to remove. Mirror those paths and no-op rather than error.
+				return { deleted: 0 };
+			}
+			const { ticker, metric, period } = parsePointKey(key);
+			if (period === undefined) {
+				// Same reasoning as `get`: an abbreviated key has no stored identity
+				// until the resolver fills the period, so refuse rather than guess
+				// which rows the caller meant to drop.
+				return {
+					deleted: 0,
+					error: "Abbreviated key has no period, cache doesn't support abbreviations",
+				};
+			}
+			if (metric === ALL_METRICS) {
+				// Wildcard delete: drop every metric stored for this ticker+period,
+				// the write-side counterpart of the `all` wildcard read.
+				this.db.exec("DELETE FROM point_metric WHERE ticker=$t AND period=$p", {
+					bind: { $t: ticker, $p: period },
+				});
+			} else {
+				this.db.exec(
+					"DELETE FROM point_metric WHERE ticker=$t AND metric=$m AND period=$p",
+					{ bind: { $t: ticker, $m: metric, $p: period } },
+				);
+			}
+			return { deleted: this.db.changes() };
+		} catch (error) {
+			return { deleted: 0, error: (error as Error).message };
 		}
 	}
 }

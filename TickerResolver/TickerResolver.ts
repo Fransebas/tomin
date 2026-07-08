@@ -1,7 +1,7 @@
 // ---- Branded key types ----
 // Two distinct brands: a point key (get) and a range key (getRange).
 
-import { CacheEntry, CacheResponseStatus, TickerCache } from "./TickerCache";
+import { WriteEntry, CacheResponseStatus, TickerCache } from "./TickerCache";
 import { TickerDataProvider } from "./TickerDataProvider";
 
 // Same underlying string, but the types keep them from being mixed up.
@@ -150,6 +150,50 @@ export function isPointKey(
 	return !isRangedKey(key);
 }
 
+// ---- Resolver response shape ----
+// A resolver read hands back an envelope: `error` describes the request as a
+// whole, `data` holds the facts nested ticker -> metric -> period, mirroring the
+// left-to-right segments of a point key (`AAPL.bottom_line_net_income.2026Q2`).
+// The nesting is homogeneous — one metric, many metrics, and a wildcard hit all
+// produce the same shape — so callers walk it the same way regardless of how
+// many keys resolved.
+
+export type FactValue = any;
+
+// period -> value, e.g. { "2026Q2": 100 }
+export type PeriodMap = Record<string, FactValue>;
+
+// metric -> period map, e.g. { bottom_line_net_income: { "2026Q2": 100 } }
+export type MetricMap = Record<string, PeriodMap>;
+
+// ticker -> metric map
+export type TickerMap = Record<string, MetricMap>;
+
+export type ResolvedFacts = {
+	// Present only when the request as a whole failed. `data` may still carry
+	// whatever keys did resolve, so a caller can surface partial results.
+	error?: string;
+	data: TickerMap;
+};
+
+// Fold one resolved point key + value into the nested facts map, creating the
+// ticker and metric levels on demand. Keys reaching here are canonical — the
+// resolver is liberal on input but closed on output — so a missing period is a
+// bug upstream, not a case to tolerate.
+function addPointFact(
+	data: TickerMap,
+	key: PointTickerMetricKey,
+	value: FactValue,
+): void {
+	const { ticker, metric, period } = parsePointKey(key);
+	if (period === undefined) {
+		throw new Error(`Uncanonicalized key in resolver output: ${key}`);
+	}
+	const byMetric = (data[ticker] ??= {});
+	const byPeriod = (byMetric[metric] ??= {});
+	byPeriod[period] = value;
+}
+
 // The front door the script talks to when it needs a fact about a ticker.
 //
 // Modelled on a DNS resolver: it takes a key and returns the fact, hiding where
@@ -163,7 +207,7 @@ export function isPointKey(
 // actually answered. Abbreviated keys are canonicalized along the way
 // (`VOO.revenue` -> `VOO.revenue.2026Q3`).
 export interface TickerResolver {
-	get(key: PointTickerMetricKey): Promise<any>;
+	get(key: PointTickerMetricKey): Promise<ResolvedFacts>;
 	getRange(key: RangedTickerMetricKey): Promise<any>;
 	getBatch(keys: AllTickerMetricKey[]): Promise<any>;
 }
@@ -189,25 +233,37 @@ export class TickerResolverImp implements TickerResolver {
 	constructor(
 		private provider: TickerDataProvider,
 		private cache: TickerCache,
-	) {}
+	) { }
 
-	async get(key: PointTickerMetricKey) {
+	async get(key: PointTickerMetricKey): Promise<ResolvedFacts> {
 		key = resolveKeyDefaults(key);
 		let cacheResponse = await this.cache.get(key);
 		if (cacheResponse.status === CacheResponseStatus.HIT) {
-			return cacheResponse.value;
+			// A plain point hit is the single entry whose key matches the request; a
+			// wildcard (`all`) hit carries one entry per metric under its own concrete
+			// key. Either way each entry folds into the same nested facts map.
+			const data: TickerMap = {};
+			for (const e of cacheResponse.entries) {
+				addPointFact(data, e.key as PointTickerMetricKey, e.value);
+			}
+			return { data };
 		}
 		if (cacheResponse.status === CacheResponseStatus.ERROR) {
 			// TODO: for now errors are simply pass-through. We should hanlde each case.
 			console.error(`Cache error for key ${key}: ${cacheResponse.error}`);
 		}
 		let entries = await this.provider.fetch(key);
+
+		const data: TickerMap = {};
 		let hasKey = false;
-		let value = undefined;
 		for (const entry of entries) {
-			if (entry.key === key) {
-				hasKey = true;
-				value = entry.value;
+			console.log(`Provider returned entry for key ${entry.key}`);
+			// Fold every point entry the provider fanned out — co-fetched neighbours
+			// ride along in the same map. `hasKey` just confirms the requested key
+			// was among them.
+			if (entry.key === key) hasKey = true;
+			if (isPointKey(entry.key)) {
+				addPointFact(data, entry.key, entry.value);
 			}
 			let response = await this.cache.put(entry);
 			if (response.error) {
@@ -217,7 +273,7 @@ export class TickerResolverImp implements TickerResolver {
 			}
 		}
 		if (hasKey) {
-			return value;
+			return { data };
 		}
 		throw new Error(`Provider did not return the requested key: ${key}`);
 	}
@@ -249,7 +305,7 @@ function assertDebugAllowed(): void {
 	if (!allowed) {
 		throw new Error(
 			"TickerResolver.debug() is restricted to the CLI and tests. " +
-				"Set ETF_ALLOW_DEBUG to opt in.",
+			"Set ETF_ALLOW_DEBUG to opt in.",
 		);
 	}
 }
@@ -261,5 +317,5 @@ export class TickerResolverDebug {
 	constructor(
 		public readonly provider: TickerDataProvider,
 		public readonly cache: TickerCache,
-	) {}
+	) { }
 }

@@ -32,7 +32,9 @@ describe("SqliteTickerCache (point metrics)", () => {
 
 		const res = await opened.cache.get(key);
 		expect(res.status).toBe(CacheResponseStatus.HIT);
-		expect(res.value).toEqual({ amount: 1234, currency: "USD" });
+		expect(res.entries).toHaveLength(1);
+		expect(res.entries[0].key).toBe(key);
+		expect(res.entries[0].value).toEqual({ amount: 1234, currency: "USD" });
 	});
 
 	it("upserts: a second put for the same key overwrites", async () => {
@@ -42,13 +44,46 @@ describe("SqliteTickerCache (point metrics)", () => {
 		await opened.cache.put({ key, value: 200 });
 
 		const res = await opened.cache.get(key);
-		expect(res.value).toBe(200);
+		expect(res.entries[0].value).toBe(200);
 	});
 
-	it("treats an abbreviated key (no period) as a miss", async () => {
+	it("errors on an abbreviated key (no period) rather than guessing", async () => {
 		opened = await openNodePointCache();
 		const res = await opened.cache.get(fundamentalsKey("VOO", "revenue"));
+		expect(res.status).toBe(CacheResponseStatus.ERROR);
+		expect(res.error).toMatch(/period/i);
+	});
+
+	it("returns one entry per metric for an `all` wildcard hit", async () => {
+		opened = await openNodePointCache();
+		await opened.cache.put({
+			key: fundamentalsKey("AAPL", "revenue", "2026Q1"),
+			value: 100,
+		});
+		await opened.cache.put({
+			key: fundamentalsKey("AAPL", "net_income", "2026Q1"),
+			value: 40,
+		});
+
+		const res = await opened.cache.get(
+			fundamentalsKey("AAPL", "all", "2026Q1"),
+		);
+		expect(res.status).toBe(CacheResponseStatus.HIT);
+		expect(res.entries).toHaveLength(2);
+		const byKey = Object.fromEntries(
+			res.entries.map((e) => [e.key, e.value]),
+		);
+		expect(byKey["AAPL.revenue.2026Q1"]).toBe(100);
+		expect(byKey["AAPL.net_income.2026Q1"]).toBe(40);
+	});
+
+	it("misses (empty entries) on an `all` wildcard with nothing stored", async () => {
+		opened = await openNodePointCache();
+		const res = await opened.cache.get(
+			fundamentalsKey("AAPL", "all", "2026Q1"),
+		);
 		expect(res.status).toBe(CacheResponseStatus.MISS);
+		expect(res.entries).toEqual([]);
 	});
 
 	it("ignores ranged entries on put and misses on getRange", async () => {
@@ -83,7 +118,7 @@ describe("SqliteTickerCache (point metrics)", () => {
 			const res = await second.cache.get(key);
 			second.close();
 			expect(res.status).toBe(CacheResponseStatus.HIT);
-			expect(res.value).toBe(42);
+			expect(res.entries[0].value).toBe(42);
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
