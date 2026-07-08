@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import type {
 	CacheResponse,
 	CacheResponseEntry,
-} from "../TickerResolver/TickerCache.js";
+} from "./TickerResolver/TickerCache.js";
 import {
 	AllTickerMetricKey,
 	PointTickerMetricKey,
@@ -12,9 +12,9 @@ import {
 	TickerResolverImp,
 	isRangedKey,
 	parsePointKey,
-} from "../TickerResolver/TickerResolver.js";
-import { createProvider } from "../TickerResolver/providers/index.js";
-import { openNodePointCache } from "../TickerResolver/sqlite/nodeSqliteCache.js";
+} from "./TickerResolver/TickerResolver.js";
+import { createProvider } from "./TickerResolver/providers/index.js";
+import { openNodePointCache } from "./TickerResolver/sqlite/nodeSqliteCache.js";
 import Interpreter from "./Interpreter.js";
 import { describeTokens, describeTree, parse } from "./parse.js";
 
