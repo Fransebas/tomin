@@ -6,13 +6,17 @@ import type {
 	CacheResponseEntry,
 } from "./TickerResolver/TickerCache.js";
 import {
+	TickerResolverImp,
+} from "./TickerResolver/TickerResolver.js";
+import {
 	AllTickerMetricKey,
 	PointTickerMetricKey,
-	RangedTickerMetricKey,
-	TickerResolverImp,
-	isRangedKey,
+	RangedTickerMetricKey, isRangedKey,
+	isTickersQuery,
 	parsePointKey,
-} from "./TickerResolver/TickerResolver.js";
+	TICKERS_QUERY,
+} from "./TickerResolver/models.js";
+import type { TickerListing } from "./TickerResolver/TickerDataProvider.js";
 import { createProvider } from "./TickerResolver/providers/index.js";
 import { openNodePointCache } from "./TickerResolver/sqlite/nodeSqliteCache.js";
 import Interpreter from "./Interpreter.js";
@@ -87,7 +91,7 @@ async function cmdFetch(keys: string[], opts: FetchOptions): Promise<void> {
 			const key = raw as AllTickerMetricKey;
 			console.log(`# ${raw}  (via resolver, cache ${opts.cache})`);
 			const value = isRangedKey(key)
-				? await resolver.getRange(key as RangedTickerMetricKey)
+				? await resolver.get(key as RangedTickerMetricKey)
 				: await resolver.get(key as PointTickerMetricKey);
 			printValue(raw, value, opts);
 		}
@@ -102,6 +106,9 @@ type CacheOptions = {
 	json: boolean;
 	verbose: boolean;
 	cache: string;
+	// Max rows to print for the `tickers` universe listing (0 = all). Ignored by
+	// point/range keys, which carry too few entries to need capping.
+	limit: number;
 };
 
 // Query the cache tier directly through the resolver's debug view. Unlike
@@ -122,10 +129,19 @@ async function cmdCache(keys: string[], opts: CacheOptions): Promise<void> {
 		for (const raw of keys) {
 			const key = raw as AllTickerMetricKey;
 			const response = isRangedKey(key)
-				? await debug.cache.getRange(key as RangedTickerMetricKey)
+				? await debug.cache.get(key as RangedTickerMetricKey)
 				: await debug.cache.get(key as PointTickerMetricKey);
 			if (opts.json) {
 				console.log(JSON.stringify(response, null, 2));
+			} else if (isTickersQuery(key) && response.entries.length > 0) {
+				// A tickers query (whole universe or a `tickers.etf` class filter) is
+				// one entry holding a big TickerListing[]; the flat table would smear it
+				// onto a single line. Print it as its own table.
+				printTickersListing(
+					response,
+					response.entries[0].value as TickerListing[],
+					opts.limit,
+				);
 			} else if (response.entries.length === 0) {
 				// A MISS/ERROR has no entries; still emit a row so the status shows.
 				rows.push(cacheRow(raw, response, undefined));
@@ -186,6 +202,48 @@ function printValue(
 		console.log(JSON.stringify(value, null, 2));
 	} else {
 		console.log(`${label} = ${JSON.stringify(value)}`);
+	}
+}
+
+// Render the reserved `tickers` universe query as a column-aligned table with a
+// header row, one line per listing. The universe can run to thousands of rows,
+// so `limit` caps how many print (0 = all) and a footer notes the remainder.
+function printTickersListing(
+	response: CacheResponse,
+	listings: TickerListing[],
+	limit: number,
+): void {
+	const total = listings.length;
+	// Label with the entry's own key so a `tickers.etf` class filter reads back as
+	// itself, not the bare universe.
+	const label = (response.entries[0]?.key as string) ?? TICKERS_QUERY;
+	console.log(
+		`${label}  ${response.status}  (${total} listing${total === 1 ? "" : "s"})`,
+	);
+	if (total === 0) return;
+
+	const shown = limit > 0 ? listings.slice(0, limit) : listings;
+	const header = ["symbol", "name", "exchange", "type", "source"];
+	const body = shown.map((l) => [
+		l.symbol,
+		l.name ?? "-",
+		l.exchange ?? "-",
+		l.type ?? "-",
+		l.source.join(","),
+	]);
+
+	const widths = header.map((h, c) =>
+		Math.max(h.length, ...body.map((r) => r[c].length)),
+	);
+	const line = (row: string[]) =>
+		row.map((cell, c) => cell.padEnd(widths[c])).join("  ");
+
+	console.log(line(header));
+	console.log(widths.map((w) => "-".repeat(w)).join("  "));
+	for (const row of body) console.log(line(row));
+
+	if (limit > 0 && total > limit) {
+		console.log(`... and ${total - limit} more (use --limit 0 to show all)`);
 	}
 }
 
@@ -347,7 +405,7 @@ program
 	.option(
 		"--source <name>",
 		"Data provider to use: fmp | alphavantage",
-		"fmp",
+		"alphavantage",
 	)
 	.option(
 		"--provider",
@@ -394,6 +452,12 @@ program
 		"SQLite cache file to query",
 		"cache.sqlite",
 	)
+	.option(
+		"--limit <n>",
+		"Max rows to print for the `tickers` universe listing (0 = all)",
+		(v) => Number.parseInt(v, 10),
+		50,
+	)
 	.option("--json", "Print raw JSON instead of a formatted line", false)
 	.option("-v, --verbose", "Verbose provider logging", false)
 	.action(cmdCache)
@@ -401,11 +465,13 @@ program
 		"after",
 		`
 A cache HIT prints the stored value; a MISS/ERROR prints the status without
-touching the provider.
+touching the provider. The reserved \`tickers\` query prints the investable
+universe as a table (capped by --limit).
 
 Examples:
   npm run cli -- cache VOO.revenue
-  npm run cli -- cache VOO.revenue --cache cache.sqlite --json`,
+  npm run cli -- cache VOO.revenue --cache cache.sqlite --json
+  npm run cli -- cache tickers --limit 20`,
 	);
 
 program
