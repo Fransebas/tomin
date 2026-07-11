@@ -8,7 +8,6 @@
 // itself, so `METRICS.income_statement.revenue === "revenue"`. Referencing a
 // metric through this object gives a compile-time-checked name — a typo is a
 // type error instead of a silently wrong string.
-
 export const METRICS = {
 	income_statement: {
 		revenue: "revenue",
@@ -104,3 +103,10 @@ export type Metric =
 	| keyof (typeof METRICS)["income_statement"]
 	| keyof (typeof METRICS)["balance_sheet"]
 	| keyof (typeof METRICS)["cash_flow"];
+
+export function isMetric(value: string): value is Metric {
+	return METRICS.income_statement.hasOwnProperty(value)
+		|| METRICS.balance_sheet.hasOwnProperty(value)
+		|| METRICS.cash_flow.hasOwnProperty(value)
+		|| METRICS.hasOwnProperty(value);
+}

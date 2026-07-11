@@ -2,6 +2,7 @@
 
 // Type-only so this stays erased at compile time — TickerDataProvider imports
 // from here, and a value import would close a runtime cycle.
+import { isMetric, METRICS } from "./metrics";
 import type { TickerListing, TickerType } from "./TickerDataProvider";
 
 export type PointTickerMetricKey = string & { readonly __brand: "CacheKey"; };
@@ -275,3 +276,15 @@ export function parseTickersFilter(query: TickersQuery): TickerType | undefined 
 	return query.slice(TICKERS_QUERY.length + 1) as TickerType;
 }
 
+
+// Returns true if the query is a valid. It ignores the first part of the query (the ticker symbol) and checks if the rest of the query is a valid metric.
+// To validate the ticker use the TickerResolver method with the TICKERS_QUERY constant.
+export function isValidQuery(query: string): boolean {
+	let split = query.split(".");
+	if (split.length === 2) {
+		return isMetric(split[1])
+	} else if (split.length === 3) {
+		return METRICS.hasOwnProperty(split[1]) && (METRICS as any)[split[1]].hasOwnProperty(split[2]);
+	}
+	return false;
+}

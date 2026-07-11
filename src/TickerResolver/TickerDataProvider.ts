@@ -51,10 +51,20 @@ export enum ProviderSource {
 	AlphaVantage = "alphavantage",
 }
 
+// Share-class tickers are spelled differently per feed (BRK.B on some, BRK-B on
+// others), but neither spelling is a valid PortfolioScript identifier: "." is
+// member access and "-" is subtraction in the DSL. Every listing symbol goes
+// through here on its way out of a provider, so both feeds file the same share
+// class under the same DSL-safe identifier (BRK.B and BRK-B both -> BRK_B).
+export function normalizeSymbol(raw: string): string {
+	return raw.replace(/[.-]/g, "_");
+}
+
 // One entry in the investable universe — the set of symbols we support for an
 // MVP is exactly what the "tickers" query returns. `symbol` and `source` are the
 // only fields every provider guarantees; the rest are best-effort and
-// provider-dependent.
+// provider-dependent. `symbol` is always in normalized form (see
+// normalizeSymbol), never the provider's raw spelling.
 export type TickerListing = {
 	symbol: string;
 	// Which providers can serve this symbol. A single provider's universe query

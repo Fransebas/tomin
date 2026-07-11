@@ -300,13 +300,22 @@ export class SqliteTickerCache implements TickerCache {
 		});
 	}
 
+	// By the time a symbol reaches the cache it must be a valid PortfolioScript
+	// identifier: letters, digits, and "_" only. Providers translate the
+	// exchange spellings ("BRK.B", "BF-B") through normalizeSymbol before
+	// handing listings over, so a symbol failing this arrived un-normalized —
+	// storing it would poison the universe with names the DSL can't reference.
+	private static readonly VALID_SYMBOL = /^[A-Za-z0-9_]+$/;
+
 	// Upserts a batch of listings, one row per symbol. On a symbol already present
 	// the `source` arrays are unioned in SQL (json_each + UNION dedupes) so a
 	// symbol served by several providers stays traceable to all of them, and the
 	// best-effort columns are only overwritten when the incoming value is non-null
 	// (COALESCE), so a provider that omits `name` can't blank a known one. Runs in
 	// one transaction over a single prepared statement — the universe is ~14k rows,
-	// so per-row implicit transactions and re-parses would dominate.
+	// so per-row implicit transactions and re-parses would dominate. An invalid
+	// symbol is skipped, not fatal: one exotic listing shouldn't cost the rest of
+	// the universe, and the DSL couldn't have named it anyway.
 	private writeTickerListings(listings: TickerListing[]): void {
 		const ts = Date.now();
 		const stmt = this.db.prepare(
@@ -328,6 +337,7 @@ export class SqliteTickerCache implements TickerCache {
 		try {
 			this.db.transaction(() => {
 				for (const l of listings) {
+					if (!SqliteTickerCache.VALID_SYMBOL.test(l.symbol)) continue;
 					stmt
 						.bind({
 							$sym: l.symbol,

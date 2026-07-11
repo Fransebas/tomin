@@ -3,6 +3,7 @@ import {
 	TickerListing,
 	TickerType,
 	ProviderSource,
+	normalizeSymbol,
 } from "../TickerDataProvider";
 import {
 	TICKERS_QUERY,
@@ -389,7 +390,7 @@ export class FmpTickerDataProvider implements TickerDataProvider {
 			const name = row.companyName ?? row.name;
 			const exchange = row.exchange ?? row.exchangeShortName;
 			listings.push({
-				symbol,
+				symbol: normalizeSymbol(symbol),
 				source: [SOURCE],
 				name: typeof name === "string" ? name : undefined,
 				exchange: typeof exchange === "string" ? exchange : undefined,

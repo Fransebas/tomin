@@ -159,6 +159,24 @@ describe("SqliteTickerCache (point metrics)", () => {
 		expect(res.entries).toEqual([]);
 	});
 
+	it("skips an un-normalized symbol but stores the rest of the batch", async () => {
+		opened = await openNodePointCache();
+		const res = await opened.cache.put([{
+			key: TICKERS_QUERY,
+			value: [
+				{ symbol: "AAPL", source: [ProviderSource.Fmp] },
+				{ symbol: "BRK.B", source: [ProviderSource.Fmp] }, // should have been normalized to BRK_B
+			] as TickerListing[],
+		}]);
+		expect(res.error).toBeUndefined();
+
+		// The malformed symbol is dropped; its valid neighbour still lands.
+		const read = await opened.cache.get(TICKERS_QUERY);
+		expect(read.status).toBe(CacheResponseStatus.HIT);
+		const got = read.entries[0].value as TickerListing[];
+		expect(got.map((l) => l.symbol)).toEqual(["AAPL"]);
+	});
+
 	it("unions `source` across providers on a re-put of the same symbol", async () => {
 		opened = await openNodePointCache();
 		await opened.cache.put([{

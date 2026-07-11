@@ -16,6 +16,7 @@ import {
 	TickerListing,
 	TickerType,
 	ProviderSource,
+	normalizeSymbol,
 } from "../TickerDataProvider";
 import { METRICS, Metric } from "../metrics";
 
@@ -334,7 +335,7 @@ export class AlphaVantageTickerDataProvider implements TickerDataProvider {
 			// A row without a symbol is unusable; skip rather than emit a blank.
 			if (!symbol) continue;
 			listings.push({
-				symbol,
+				symbol: normalizeSymbol(symbol),
 				source: [SOURCE],
 				name: row.name || undefined,
 				exchange: row.exchange || undefined,

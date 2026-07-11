@@ -66,8 +66,6 @@ arguments: expr (COMMA expr)*;
 
 // Lexer i.e. Tokens
 
-IDENTIFIER: LETTER (LETTER | UNICODE_DIGIT)* '%'?;
-
 L_PAREN: '(';
 R_PAREN: ')';
 L_CURLY: '{';
@@ -87,6 +85,8 @@ IN: 'in';
 END: 'end';
 PERCENT: '%';
 UNDERSCORE: '_';
+
+IDENTIFIER: LETTER (LETTER | UNICODE_DIGIT)* '%'?;
 
 // Numbers
 

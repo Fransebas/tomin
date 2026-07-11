@@ -20,6 +20,7 @@ import type { TickerListing } from "./TickerResolver/TickerDataProvider.js";
 import { createProvider } from "./TickerResolver/providers/index.js";
 import { openNodePointCache } from "./TickerResolver/sqlite/nodeSqliteCache.js";
 import Interpreter from "./Interpreter.js";
+import TickerDataCollector from "./TickerDataCollector.js";
 import { describeTokens, describeTree, parse } from "./parse.js";
 
 // Load a project-root .env (git-ignored) so FMP_API_KEY and friends can live in
@@ -101,7 +102,7 @@ async function cmdFetch(keys: string[], opts: FetchOptions): Promise<void> {
 	}
 }
 
-type CacheOptions = {
+export type CacheOptions = {
 	source: string;
 	json: boolean;
 	verbose: boolean;
@@ -188,6 +189,31 @@ async function cmdCacheDelete(
 	} finally {
 		flush();
 		close();
+	}
+}
+
+type CollectOptions = {
+	source: string;
+	json: boolean;
+	verbose: boolean;
+	cache: string;
+};
+
+// Static pre-pass: parse the script and report the resolver keys it depends
+// on, without interpreting it. The collector needs the ticker universe (via
+// the resolver, so a cold cache hits the provider) to tell tickers from
+// variables.
+async function cmdCollect(file: string, opts: CollectOptions): Promise<void> {
+	const script = readFileSync(file, "utf8");
+	// Same trailing-newline guarantee as `run`; see runScript.
+	const parsed = parse(script.endsWith("\n") ? script : script + "\n");
+	const collector = new TickerDataCollector(opts);
+	const keys = await collector.collect(parsed.tree);
+	if (opts.json) {
+		console.log(JSON.stringify(keys, null, 2));
+	} else {
+		console.log(`${keys.length} dependenc${keys.length === 1 ? "y" : "ies"}`);
+		for (const key of keys) console.log(`  ${key}`);
 	}
 }
 
@@ -436,6 +462,36 @@ Examples:
   npm run cli -- fetch VOO.revenue AAPL.net_income
   npm run cli -- fetch VOO.revenue --provider
   npm run cli -- fetch IBM.net_income --source alphavantage --provider`,
+	);
+
+program
+	.command("collect")
+	.description("Collect a script's ticker data dependencies (no execution)")
+	.argument("<file>", "PortfolioScript file to analyze")
+	.option(
+		"--source <name>",
+		"Data provider to use: fmp | alphavantage",
+		"alphavantage",
+	)
+	.option(
+		"--cache <path>",
+		"SQLite cache file for the resolver",
+		"cache.sqlite",
+	)
+	.option("--json", "Print keys as a JSON array", false)
+	.option("-v, --verbose", "Verbose provider logging", false)
+	.action(cmdCollect)
+	.addHelpText(
+		"after",
+		`
+Round 1 of the collect -> resolve -> interpret loop: prints the resolver keys
+a script depends on so they can be batch-fetched before the interpreter runs.
+Needs the ticker universe to tell tickers from variables, so a cold cache
+falls through to the provider (set the API key matching --source).
+
+Examples:
+  npm run cli -- collect portfolio.ps
+  npm run cli -- collect portfolio.ps --json`,
 	);
 
 program

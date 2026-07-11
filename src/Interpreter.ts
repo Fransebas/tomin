@@ -33,6 +33,7 @@ import { Callable } from "./models/Callable.js";
 import { Percentage } from "./models/Percentage.js";
 import { ObjectInstance } from "./models/ObjectInstance.js";
 import { Arguments, Value } from "./models/Value.js";
+import { TickerResolverImp } from "./TickerResolver/TickerResolver.js";
 
 function tag(v: Value): string {
 	return typeof v;
@@ -41,6 +42,8 @@ function tag(v: Value): string {
 export default class Interpreter extends PortfolioScriptVisitor<Value> {
 	// For now we would only have a global enviroment to keep the scripts simple.
 	private globalEnviroment = new Enviroment();
+
+	private tickerResolver!: TickerResolverImp;
 
 	public interpret(tree: ProgramContext) {
 		let value = this.visit(tree);
