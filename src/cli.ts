@@ -1,13 +1,13 @@
 #!/usr/bin/env -S npx tsx
-import { Command } from "commander";
+import { Command, Option } from "commander";
 import { existsSync, readFileSync } from "node:fs";
+import repl from "node:repl";
+import { inspect } from "node:util";
 import type {
 	CacheResponse,
 	CacheResponseEntry,
 } from "./TickerResolver/TickerCache.js";
-import {
-	TickerResolverImp,
-} from "./TickerResolver/TickerResolver.js";
+import { createTickerResolver } from "./TickerResolver/createResolver.js";
 import {
 	AllTickerMetricKey,
 	PointTickerMetricKey,
@@ -18,7 +18,6 @@ import {
 } from "./TickerResolver/models.js";
 import type { TickerListing } from "./TickerResolver/TickerDataProvider.js";
 import { createProvider } from "./TickerResolver/providers/index.js";
-import { openNodePointCache } from "./TickerResolver/sqlite/nodeSqliteCache.js";
 import Interpreter from "./Interpreter.js";
 import TickerDataCollector from "./TickerDataCollector.js";
 import { describeTokens, describeTree, parse } from "./parse.js";
@@ -36,13 +35,19 @@ process.env.ETF_ALLOW_DEBUG = "1";
 //   - `fetch` goes through the cache+resolver by default (with --provider it
 //     hits the FMP provider directly).
 
-type FetchOptions = {
-	provider: boolean;
+// Flags shared by every command that opens the resolver stack: which provider
+// backs it, where the SQLite cache lives, and logging. The per-command option
+// types below extend this so a command's flags and its type can't drift apart.
+type ResolverOptions = {
 	source: string;
+	cache: string;
+	verbose: boolean;
+};
+
+type FetchOptions = ResolverOptions & {
+	provider: boolean;
 	all: boolean;
 	json: boolean;
-	verbose: boolean;
-	cache: string;
 };
 
 function fail(message: string): never {
@@ -52,12 +57,88 @@ function fail(message: string): never {
 
 // ---- commands ----
 
-function runScript(script: string): void {
+// Options shared by the interpreting commands (`run`, `eval`, `repl`): where
+// the resolver's cache lives and which provider backs a miss.
+type RunOptions = ResolverOptions;
+
+async function runScript(script: string, opts: RunOptions): Promise<void> {
 	// The grammar terminates statements with NEWLINE; guarantee a trailing one
 	// so a file/string without a final newline doesn't trip error recovery.
 	const parsed = parse(script.endsWith("\n") ? script : script + "\n");
-	const interpreter = new Interpreter();
-	interpreter.interpret(parsed.tree);
+
+	const interpreter = await Interpreter.create(
+		opts.cache,
+		opts.source,
+		opts.verbose,
+	);
+	try {
+		const value = await interpreter.interpret(parsed.tree);
+		if (value !== null && value !== undefined) {
+			console.log(formatResult(value));
+		}
+	} finally {
+		interpreter.close();
+	}
+}
+
+// Render an interpreter result for the terminal. A type with its own toString
+// (Percentage prints "30%") wins; other objects go through util.inspect so
+// their fields show instead of "[object Object]".
+function formatResult(value: unknown): string {
+	if (typeof value !== "object" || value === null) return String(value);
+	if (value.toString !== Object.prototype.toString) return value.toString();
+	return inspect(value);
+}
+
+// Interactive session. One Interpreter lives for the whole run so variables
+// defined on one line are visible on the next; each line is parsed fresh and
+// fed to it. node:repl supplies the loop (history, Ctrl+C, .exit). Parsing and
+// error reporting are untouched for now: ANTLR still prints syntax errors to
+// stderr and recovers, and interpret() prints each line's value itself — the
+// eval below only keeps runtime throws from killing the session. Once
+// interpret() returns values and parse errors are collected, this eval should
+// hand results/errors to `callback` and use repl.Recoverable to get a `...`
+// continuation prompt for unfinished `if`/`for` blocks.
+async function cmdRepl(opts: RunOptions): Promise<void> {
+	const interpreter = await Interpreter.create(
+		opts.cache,
+		opts.source,
+		opts.verbose,
+	);
+	// node:repl fires eval for the next line without waiting for an async
+	// callback, so piped/pasted lines would hit the shared interpreter
+	// concurrently (`x = 10` still running while `x * 3` reads). Chain every
+	// line onto this queue so they run strictly in order.
+	let pending: Promise<void> = Promise.resolve();
+	const server = repl.start({
+		prompt: "ps> ",
+		// interpret() logs the value on its own, so eval always reports
+		// `undefined`; this keeps the repl from echoing that too.
+		ignoreUndefined: true,
+		eval: (input, _context, _file, callback) => {
+			if (input.trim() === "") return callback(null, undefined);
+			pending = pending.then(async () => {
+				try {
+					// Same trailing-newline guarantee as runScript.
+					const parsed = parse(
+						input.endsWith("\n") ? input : input + "\n",
+					);
+					let value = await interpreter.interpret(parsed.tree);
+					callback(null, value);
+				} catch (err) {
+					callback(
+						err instanceof Error ? err : new Error(String(err)),
+						undefined,
+					);
+				}
+			});
+		},
+	});
+	// `.exit`/Ctrl+D ends the session; wait for any in-flight line, then
+	// flush + release the cache so fetched facts persist across sessions.
+	server.on("exit", () => {
+		pending.finally(() => interpreter.close());
+	});
 }
 
 function cmdParse(file: string): void {
@@ -69,11 +150,10 @@ function cmdParse(file: string): void {
 }
 
 async function cmdFetch(keys: string[], opts: FetchOptions): Promise<void> {
-	const provider = createProvider(opts.source, opts.verbose);
-
 	if (opts.provider) {
 		// Provider-direct: shows the whole document the provider fans out, which
 		// is what you want when testing "what does the server actually return".
+		const provider = createProvider(opts.source, opts.verbose);
 		for (const raw of keys) {
 			const key = raw as AllTickerMetricKey;
 			console.log(`# ${raw}  (provider-direct)`);
@@ -85,8 +165,11 @@ async function cmdFetch(keys: string[], opts: FetchOptions): Promise<void> {
 		return;
 	}
 
-	const { cache, flush, close } = await openNodePointCache(opts.cache);
-	const resolver = new TickerResolverImp(provider, cache);
+	const { resolver, flush, close } = await createTickerResolver(
+		opts.cache,
+		opts.source,
+		opts.verbose,
+	);
 	try {
 		for (const raw of keys) {
 			const key = raw as AllTickerMetricKey;
@@ -102,11 +185,8 @@ async function cmdFetch(keys: string[], opts: FetchOptions): Promise<void> {
 	}
 }
 
-export type CacheOptions = {
-	source: string;
+export type CacheOptions = ResolverOptions & {
 	json: boolean;
-	verbose: boolean;
-	cache: string;
 	// Max rows to print for the `tickers` universe listing (0 = all). Ignored by
 	// point/range keys, which carry too few entries to need capping.
 	limit: number;
@@ -116,10 +196,11 @@ export type CacheOptions = {
 // `fetch`, this never falls through to the provider: a miss stays a miss, so
 // you can see exactly what the cache does (and doesn't) hold.
 async function cmdCache(keys: string[], opts: CacheOptions): Promise<void> {
-	const provider = createProvider(opts.source, opts.verbose);
-
-	const { cache, flush, close } = await openNodePointCache(opts.cache);
-	const resolver = new TickerResolverImp(provider, cache);
+	const { resolver, flush, close } = await createTickerResolver(
+		opts.cache,
+		opts.source,
+		opts.verbose,
+	);
 	// Reach past the resolver to the raw cache tier. The debug view is gated on
 	// ETF_ALLOW_DEBUG, which the CLI opts into at startup.
 	const debug = resolver.debug();
@@ -169,10 +250,11 @@ async function cmdCacheDelete(
 	keys: string[],
 	opts: CacheOptions,
 ): Promise<void> {
-	const provider = createProvider(opts.source, opts.verbose);
-
-	const { cache, flush, close } = await openNodePointCache(opts.cache);
-	const resolver = new TickerResolverImp(provider, cache);
+	const { resolver, flush, close } = await createTickerResolver(
+		opts.cache,
+		opts.source,
+		opts.verbose,
+	);
 	const debug = resolver.debug();
 	try {
 		for (const raw of keys) {
@@ -192,11 +274,8 @@ async function cmdCacheDelete(
 	}
 }
 
-type CollectOptions = {
-	source: string;
+type CollectOptions = ResolverOptions & {
 	json: boolean;
-	verbose: boolean;
-	cache: string;
 };
 
 // Static pre-pass: parse the script and report the resolver keys it depends
@@ -207,14 +286,21 @@ async function cmdCollect(file: string, opts: CollectOptions): Promise<void> {
 	const script = readFileSync(file, "utf8");
 	// Same trailing-newline guarantee as `run`; see runScript.
 	const parsed = parse(script.endsWith("\n") ? script : script + "\n");
-	const collector = new TickerDataCollector(opts);
+	const { resolver, flush, close } = await createTickerResolver(
+		opts.cache,
+		opts.source,
+		opts.verbose,
+	);
+	const collector = new TickerDataCollector(resolver);
 	const keys = await collector.collect(parsed.tree);
+	flush();
 	if (opts.json) {
 		console.log(JSON.stringify(keys, null, 2));
 	} else {
 		console.log(`${keys.length} dependenc${keys.length === 1 ? "y" : "ies"}`);
 		for (const key of keys) console.log(`  ${key}`);
 	}
+	close();
 }
 
 // ---- output helpers ----
@@ -406,17 +492,61 @@ const program = new Command();
 
 program.name("etfMaker").description("etfMaker dev CLI").showHelpAfterError();
 
-program
-	.command("run")
-	.description("Parse and interpret a PortfolioScript file")
-	.argument("<file>", "PortfolioScript file to run")
-	.action((file: string) => runScript(readFileSync(file, "utf8")));
+// Each shared flag is built by one factory so its spelling and default can't
+// drift between commands; only wording (and the cache-tier source default)
+// varies per command, and that comes in as an argument.
+const sourceOption = (
+	description = "Data provider to use: fmp | alphavantage",
+	defaultSource = "alphavantage",
+) => new Option("--source <name>", description).default(defaultSource);
 
-program
-	.command("eval")
-	.description("Parse and interpret an inline script string")
-	.argument("<script>", "PortfolioScript source")
-	.action((script: string) => runScript(script));
+const cacheOption = (description = "SQLite cache file for the resolver") =>
+	new Option("--cache <path>", description).default("cache.sqlite");
+
+const jsonOption = (
+	description = "Print raw JSON instead of a formatted line",
+) => new Option("--json", description).default(false);
+
+const verboseOption = () =>
+	new Option("-v, --verbose", "Verbose provider logging").default(false);
+
+// The cache-tier commands (`cache`, `delete`) never call the provider — the
+// source only selects whose stored keys to look at, hence the fmp default.
+const cacheTierSourceOption = () =>
+	sourceOption("Data provider whose key to require: fmp | alphavantage", "fmp");
+
+// The interpreting commands take exactly the resolver flags; keep them applied
+// together so `run`/`eval`/`repl` can't drift apart.
+function withRunOptions(cmd: Command): Command {
+	return cmd
+		.addOption(sourceOption())
+		.addOption(cacheOption())
+		.addOption(verboseOption());
+}
+
+withRunOptions(
+	program
+		.command("run")
+		.description("Parse and interpret a PortfolioScript file")
+		.argument("<file>", "PortfolioScript file to run"),
+).action((file: string, opts: RunOptions) =>
+	runScript(readFileSync(file, "utf8"), opts),
+);
+
+withRunOptions(
+	program
+		.command("eval")
+		.description("Parse and interpret an inline script string")
+		.argument("<script>", "PortfolioScript source"),
+).action((script: string, opts: RunOptions) => runScript(script, opts));
+
+withRunOptions(
+	program
+		.command("repl")
+		.description(
+			"Interactive PortfolioScript session (state persists across lines)",
+		),
+).action(cmdRepl);
 
 program
 	.command("parse")
@@ -428,28 +558,20 @@ program
 	.command("fetch")
 	.description("Fetch ticker facts from a data provider (FMP or Alpha Vantage)")
 	.argument("<keys...>", "Ticker metric keys (e.g. VOO.revenue)")
-	.option(
-		"--source <name>",
-		"Data provider to use: fmp | alphavantage",
-		"alphavantage",
-	)
+	.addOption(sourceOption())
 	.option(
 		"--provider",
 		"Hit the provider directly instead of going through the resolver (cache -> provider)",
 		false,
 	)
-	.option(
-		"--cache <path>",
-		"SQLite cache file for the resolver",
-		"cache.sqlite",
-	)
+	.addOption(cacheOption())
 	.option(
 		"--all",
 		"Show every co-fetched neighbour, not just the requested metric",
 		false,
 	)
-	.option("--json", "Print raw JSON instead of a formatted table", false)
-	.option("-v, --verbose", "Verbose provider logging", false)
+	.addOption(jsonOption("Print raw JSON instead of a formatted table"))
+	.addOption(verboseOption())
 	.action(cmdFetch)
 	.addHelpText(
 		"after",
@@ -468,18 +590,10 @@ program
 	.command("collect")
 	.description("Collect a script's ticker data dependencies (no execution)")
 	.argument("<file>", "PortfolioScript file to analyze")
-	.option(
-		"--source <name>",
-		"Data provider to use: fmp | alphavantage",
-		"alphavantage",
-	)
-	.option(
-		"--cache <path>",
-		"SQLite cache file for the resolver",
-		"cache.sqlite",
-	)
-	.option("--json", "Print keys as a JSON array", false)
-	.option("-v, --verbose", "Verbose provider logging", false)
+	.addOption(sourceOption())
+	.addOption(cacheOption())
+	.addOption(jsonOption("Print keys as a JSON array"))
+	.addOption(verboseOption())
 	.action(cmdCollect)
 	.addHelpText(
 		"after",
@@ -498,24 +612,16 @@ program
 	.command("cache")
 	.description("Query the cache tier directly (no provider fallback)")
 	.argument("<keys...>", "Ticker metric keys (e.g. VOO.revenue)")
-	.option(
-		"--source <name>",
-		"Data provider whose key to require: fmp | alphavantage",
-		"fmp",
-	)
-	.option(
-		"--cache <path>",
-		"SQLite cache file to query",
-		"cache.sqlite",
-	)
+	.addOption(cacheTierSourceOption())
+	.addOption(cacheOption("SQLite cache file to query"))
 	.option(
 		"--limit <n>",
 		"Max rows to print for the `tickers` universe listing (0 = all)",
 		(v) => Number.parseInt(v, 10),
 		50,
 	)
-	.option("--json", "Print raw JSON instead of a formatted line", false)
-	.option("-v, --verbose", "Verbose provider logging", false)
+	.addOption(jsonOption())
+	.addOption(verboseOption())
 	.action(cmdCache)
 	.addHelpText(
 		"after",
@@ -535,14 +641,10 @@ program
 	.alias("rm")
 	.description("Remove keys from the cache tier (no provider fallback)")
 	.argument("<keys...>", "Ticker metric keys (e.g. VOO.revenue.2026Q3)")
-	.option(
-		"--source <name>",
-		"Data provider whose key to require: fmp | alphavantage",
-		"fmp",
-	)
-	.option("--cache <path>", "SQLite cache file to modify", "cache.sqlite")
-	.option("--json", "Print raw JSON instead of a formatted line", false)
-	.option("-v, --verbose", "Verbose provider logging", false)
+	.addOption(cacheTierSourceOption())
+	.addOption(cacheOption("SQLite cache file to modify"))
+	.addOption(jsonOption())
+	.addOption(verboseOption())
 	.action(cmdCacheDelete)
 	.addHelpText(
 		"after",

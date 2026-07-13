@@ -6,7 +6,7 @@ export class BuiltinsRegistry {
 	async loadBuiltins(environment: Enviroment, resolver : TickerResolver) {
 		let tickers = await resolver.get(TICKERS_QUERY);
 		for (let ticker of tickers) {
-			let tickerObj = new StockTickerObj();
+			let tickerObj = new StockTickerObj(resolver);
 			tickerObj.setProperty("symbol", ticker.symbol);
 			tickerObj.setProperty("name", ticker.name);
 			tickerObj.setProperty("exchange", ticker.exchange);

@@ -3,7 +3,7 @@ import { Value, Variable } from "./Value";
 export class ObjectInstance {
 	protected values: Map<string, Variable> = new Map<string, Variable>();
 
-	get(name: string): Value {
+	async get(name: string): Promise<Value> {
 		if (!this.values.has(name)) {
 			throw new Error(`Variable ${name} doesn't exist`);
 		}

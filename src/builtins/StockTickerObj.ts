@@ -15,13 +15,18 @@ export class StockTickerObj extends ObjectInstance {
 		});
 	}
 
-	override get(metric: string): Value {
+	override async get(metric: string): Promise<Value> {
 		if (this.values.has(metric)) {
 			return this.values.get(metric)!.value;
 		} else {
-			let value = this.tickerResolver.get(
-				fundamentalsKey(this.get("name") as string, metric)
+			let symbol = await this.get("symbol") as string;
+			let result = await this.tickerResolver.get(
+				fundamentalsKey(symbol, metric)
 			);
+			// TODO: WE NEED THE PERIOD!!!!!!!
+			// TODO: Remove log
+			console.log(`result = ${JSON.stringify(result)}`);
+			let value = result.data[symbol][metric] as Value;
 			this.setProperty(metric, value);
 			return value;
 		}
