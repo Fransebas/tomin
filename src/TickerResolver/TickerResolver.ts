@@ -1,19 +1,42 @@
 // ---- Branded key types ----
 // Two distinct brands: a point key and a range key. Both go through `get`.
 
-import { PointTickerMetricKey, RangedTickerMetricKey, AllTickerMetricKey, isRangedKey, isTickersQuery, TickerResolver, ResolvedFacts, TickerMap, addPointFact, isPointKey, TickersQuery, WriteEntry } from "./models";
+import { PointTickerMetricKey, RangedTickerMetricKey, AllTickerMetricKey, isRangedKey, isTickersQuery, ResolvedFacts, TickerMap, addPointFact, isPointKey, TickersQuery, WriteEntry, parsePointKey, fundamentalsKey, latestSettledQuarter, LATEST_PERIOD } from "./models";
+import { isEtfMetric } from "./metrics";
 import { CacheResponseStatus, CacheResponse, TickerCache } from "./TickerCache";
 import { TickerDataProvider, TickerListing } from "./TickerDataProvider";
 
+// Fills the defaults an abbreviated key omitted, so the cache only ever sees
+// canonical keys (policies are not keys — see the readme). Today that means
+// one thing: a point key with no period gets the latest settled quarter.
+// `today` is injectable for tests; callers use the real clock.
 export function resolveKeyDefaults(
 	key: AllTickerMetricKey,
+	today?: Date,
 ): AllTickerMetricKey {
+	// A tickers query is already canonical, and it would fail point-key parsing
+	// (lowercase prefix), so it must be recognized before the point branch.
+	if (isTickersQuery(key)) return key;
 	if (isRangedKey(key)) {
-		// TODO
+		// TODO: fill granularity and range-bound defaults
 		return key;
 	}
-	// TODO
-	return key;
+	const { ticker, metric, period } = parsePointKey(key);
+	// An ETF fact (holdings, sectors, ...) has no history upstream: the issuer
+	// publishes only the current basket. Its one period is LATEST — both when the
+	// key omits the period and when it spells it out. Any other period is a
+	// request we cannot honour, and answering with the current basket under a past
+	// quarter's key would quietly fabricate history, so refuse it.
+	if (isEtfMetric(metric)) {
+		if (period !== undefined && period !== LATEST_PERIOD) {
+			throw new Error(
+				`"${metric}" has no history: ${ticker}.${metric} exists only at ${LATEST_PERIOD}, got period "${period}"`,
+			);
+		}
+		return fundamentalsKey(ticker, metric, LATEST_PERIOD);
+	}
+	if (period !== undefined) return key;
+	return fundamentalsKey(ticker, metric, latestSettledQuarter(today));
 }
 
 // Maps either tier's response — a cache `CacheResponse` or a provider's raw
@@ -28,7 +51,8 @@ export function resolveKeyDefaults(
 export function toResolverResponse(
 	key: AllTickerMetricKey,
 	response: CacheResponse | WriteEntry[],
-): ResolvedFacts | TickerListing[] {
+	resolvedQueries: Record<string, AllTickerMetricKey>
+): PointQueryResponse | TickerQueryResponse {
 	// The cache wraps its entries in a hit/miss envelope; the provider returns them
 	// bare. Unwrap to the shared WriteEntry[], then multiplex on the key kind — each
 	// branch only routes; the per-kind mapper below does the actual reshaping.
@@ -36,9 +60,15 @@ export function toResolverResponse(
 
 	switch (keyKind(key)) {
 		case "universe":
-			return toListings(entries);
+			return {
+				resolved : resolvedQueries,
+				listing : toListings(entries),
+			}
 		case "point":
-			return toFacts(entries);
+			return {
+				resolved : resolvedQueries,
+				...toFacts(entries)
+			};
 		case "range":
 			// Ranged reads share `get`'s flow, but the response mapping isn't done
 			// yet — range caching is still deferred.
@@ -75,35 +105,51 @@ function toFacts(entries: WriteEntry[]): ResolvedFacts {
 	return { data };
 }
 
+export type ResolverResponse = {
+	// requested key -> canonical key, like the CNAME echo in a DNS answer.
+    // Identity for keys that were already canonical.
+    resolved: Record<string, AllTickerMetricKey>;
+}
+
+export type PointQueryResponse = ResolverResponse & ResolvedFacts;
+
+export type TickerQueryResponse = ResolverResponse & {
+	listing : TickerListing[]
+};
+
+export type RangeQueryResponse = ResolverResponse & any;
+
 export class TickerResolverImp implements TickerResolver {
 	constructor(
 		private provider: TickerDataProvider,
 		private cache: TickerCache,
 	) { }
 
-	get(key: PointTickerMetricKey): Promise<ResolvedFacts>;
-	get(query: TickersQuery): Promise<TickerListing[]>;
-	get(key: RangedTickerMetricKey): Promise<any>;
+	get(key: PointTickerMetricKey): Promise<PointQueryResponse>;
+	get(query: TickersQuery): Promise<TickerQueryResponse>;
+	get(key: RangedTickerMetricKey): Promise<RangeQueryResponse>;
 	async get(
 		key: AllTickerMetricKey,
-	): Promise<ResolvedFacts | TickerListing[]> {
-		key = resolveKeyDefaults(key);
-		let cacheResponse = await this.cache.get(key);
+	): Promise<PointQueryResponse | TickerQueryResponse> {
+		let resolvedQueries: Record<string, AllTickerMetricKey> = {};
+		let resolvedKey = resolveKeyDefaults(key);
+		resolvedQueries[key] = resolvedKey;
+		let cacheResponse = await this.cache.get(resolvedKey);
 		if (cacheResponse.status === CacheResponseStatus.HIT) {
-			return toResolverResponse(key, cacheResponse);
+			return toResolverResponse(resolvedKey, cacheResponse, resolvedQueries);
 		}
 		if (cacheResponse.status === CacheResponseStatus.ERROR) {
 			// TODO: for now errors are simply pass-through. We should hanlde each case.
-			console.error(`Cache error for key ${key}: ${cacheResponse.error}`);
+			console.error(`Cache error for key ${resolvedKey}: ${cacheResponse.error}`);
 		}
-		let entries = await this.provider.fetch(key);
+		let entries = await this.provider.fetch(resolvedKey);
 		// Fetch output IS the cache's write shape, so it goes straight in — one batch
 		// put, no per-entry loop or mapping.
 		const response = await this.cache.put(entries);
 		if (response.error) {
-			console.error(`Cache put error for key ${key}: ${response.error}`);
+			console.error(`Cache put error for key ${resolvedKey}: ${response.error}`);
 		}
-		return toResolverResponse(key, entries);
+		return toResolverResponse(resolvedKey, entries, resolvedQueries);
 	}
 
 	async getBatch(keys: (PointTickerMetricKey | RangedTickerMetricKey)[]) {
@@ -145,3 +191,29 @@ export class TickerResolverDebug {
 		public readonly cache: TickerCache,
 	) { }
 }
+// The front door the script talks to when it needs a fact about a ticker.
+//
+// Modelled on a DNS resolver: it takes a key and returns the fact, hiding where
+// the answer came from. It is expected to be efficient — backed by a cache so
+// repeated lookups don't re-fetch, which is what keeps a script from taking
+// forever every run.
+//
+// It is layered: the client holds one and the server holds one. On a miss a
+// resolver recurses to the tier upstream (client -> server -> origin), and
+// every tier presents this same interface, so a caller never knows which layer
+// actually answered. Abbreviated keys are canonicalized along the way
+// (`VOO.revenue` -> `VOO.revenue.2026Q3`).
+export interface TickerResolver {
+	get(key: PointTickerMetricKey): Promise<PointQueryResponse>;
+	// The reserved TICKERS_QUERY: the whole investable universe, cache-first like
+	// a point key but returning the listing set directly rather than a fact map —
+	// the universe is not a per-ticker fact.
+	get(query: TickersQuery): Promise<TickerQueryResponse>;
+	// A range key goes through the same door — cache-first, provider on a miss —
+	// with the branded key selecting this overload. It returns the cached price
+	// series rather than a fact map (range caching is still deferred).
+	get(key: RangedTickerMetricKey): Promise<RangeQueryResponse>;
+
+	getBatch(keys: AllTickerMetricKey[]): Promise<any>;
+}
+

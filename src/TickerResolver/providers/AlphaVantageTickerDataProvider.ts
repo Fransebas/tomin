@@ -5,6 +5,7 @@ import {
 	isRangedKey,
 	isTickersQuery,
 	parsePointKey,
+	LATEST_PERIOD,
 	TICKERS_QUERY,
 	TickersQuery,
 	PointEntry,
@@ -18,7 +19,15 @@ import {
 	ProviderSource,
 	normalizeSymbol,
 } from "../TickerDataProvider";
-import { METRICS, Metric } from "../metrics";
+import {
+	METRICS,
+	Metric,
+	ETF,
+	EtfMetric,
+	isEtfMetric,
+	Holding,
+	SectorWeight,
+} from "../metrics";
 
 // A TickerDataProvider backed by Alpha Vantage (alphavantage.co).
 //
@@ -188,6 +197,63 @@ function parseAvNumber(value: unknown): number | undefined {
 	return Number.isFinite(n) ? n : undefined;
 }
 
+// Alpha Vantage spells a boolean as "YES"/"NO" (ETF_PROFILE's `leveraged`).
+// Anything else is treated as unreported.
+function parseAvBoolean(value: unknown): boolean | undefined {
+	if (value === "YES") return true;
+	if (value === "NO") return false;
+	return undefined;
+}
+
+// An ISO date passed through as a string (ETF_PROFILE's `inception_date`), or
+// undefined if the field is missing or isn't one.
+function parseAvDate(value: unknown): string | undefined {
+	if (typeof value !== "string") return undefined;
+	return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : undefined;
+}
+
+// ETF_PROFILE's `holdings`: [{ symbol, description, weight }], everything a
+// string. Symbols are normalized (BRK.B -> BRK_B) so a holding can be fed back in
+// as a ticker, and a row without a usable symbol or weight is dropped — a cash
+// line comes through as symbol "n/a", which is not a ticker we could ever
+// resolve. Returns undefined (not []) when the field is missing entirely, so the
+// caller can tell "not an ETF" from "an ETF holding nothing".
+function parseHoldings(value: unknown): Holding[] | undefined {
+	if (!Array.isArray(value)) return undefined;
+	const holdings: Holding[] = [];
+	for (const raw of value as Record<string, unknown>[]) {
+		const symbol = typeof raw.symbol === "string" ? raw.symbol : "";
+		const weight = parseAvNumber(raw.weight);
+		if (!symbol || symbol === "n/a" || weight === undefined) continue;
+		const name =
+			typeof raw.description === "string" && raw.description !== ""
+				? raw.description
+				: undefined;
+		holdings.push({ symbol: normalizeSymbol(symbol), name, weight });
+	}
+	return holdings;
+}
+
+// ETF_PROFILE's `sectors`: [{ sector, weight }]. The label is free text in caps
+// ("INFORMATION TECHNOLOGY"); snake_case it here so the DSL never sees a string
+// with a space in it, and so the same sector from another provider can be made
+// to land on the same name later.
+function parseSectors(value: unknown): SectorWeight[] | undefined {
+	if (!Array.isArray(value)) return undefined;
+	const sectors: SectorWeight[] = [];
+	for (const raw of value as Record<string, unknown>[]) {
+		const label = typeof raw.sector === "string" ? raw.sector : "";
+		const weight = parseAvNumber(raw.weight);
+		if (!label || weight === undefined) continue;
+		sectors.push({ sector: snakeCase(label), weight });
+	}
+	return sectors;
+}
+
+function snakeCase(label: string): string {
+	return label.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_");
+}
+
 // This provider's source tag, stamped onto every listing it returns (see
 // TickerListing.source). Matches the "alphavantage" key in providers/index.ts.
 const SOURCE = ProviderSource.AlphaVantage;
@@ -268,6 +334,9 @@ export class AlphaVantageTickerDataProvider implements TickerDataProvider {
 
 	private async fetchPoint(key: PointTickerMetricKey): Promise<PointEntry[]> {
 		const { ticker, metric } = parsePointKey(key);
+		// ETF facts come from their own endpoint, and unlike a statement they are
+		// period-less — a separate path rather than a fourth FIELD_MAPS entry.
+		if (isEtfMetric(metric)) return this.fetchEtfProfile(ticker);
 		const fn = METRIC_ENDPOINTS[metric];
 		if (fn === undefined) {
 			throw new Error(
@@ -319,6 +388,52 @@ export class AlphaVantageTickerDataProvider implements TickerDataProvider {
 		return entries;
 	}
 
+	// ---- ETF profile (composition) path ----
+
+	// One ETF_PROFILE call carries the fund's whole profile — basket, sector
+	// breakdown, and the headline scalars — so every ETF metric fans out from it
+	// as its own entry, and naming any one of them warms the rest. That co-fetch
+	// is worth more here than anywhere else in this provider: the free tier allows
+	// 25 requests a day, and this is one of them.
+	//
+	// Every fact lands under the LATEST period: Alpha Vantage publishes only the
+	// current basket (see ETF in metrics.ts).
+	private async fetchEtfProfile(ticker: string): Promise<PointEntry[]> {
+		const url = this.url({ function: "ETF_PROFILE", symbol: ticker });
+		const doc = (await this.getJson(url)) as Record<string, unknown>;
+
+		const entries: PointEntry[] = [];
+		const emit = (metric: EtfMetric, value: unknown): void => {
+			// A field the fund doesn't report (AV writes "n/a", "None" or "") parses
+			// to undefined; skip it rather than store a null the DSL would trip on.
+			if (value === undefined) return;
+			entries.push({
+				key: fundamentalsKey(ticker, metric, LATEST_PERIOD),
+				value,
+			});
+		};
+
+		emit(ETF.holdings, parseHoldings(doc.holdings));
+		emit(ETF.sectors, parseSectors(doc.sectors));
+		emit(ETF.net_assets, parseAvNumber(doc.net_assets));
+		emit(ETF.expense_ratio, parseAvNumber(doc.net_expense_ratio));
+		emit(ETF.dividend_yield, parseAvNumber(doc.dividend_yield));
+		emit(ETF.portfolio_turnover, parseAvNumber(doc.portfolio_turnover));
+		emit(ETF.inception_date, parseAvDate(doc.inception_date));
+		emit(ETF.leveraged, parseAvBoolean(doc.leveraged));
+
+		// Asked for the profile of something that isn't an ETF (a plain stock, a bad
+		// symbol), Alpha Vantage answers 200 with an empty object rather than an
+		// error — so an empty fan-out is the only signal we get. Say so, instead of
+		// caching nothing and reporting a miss forever.
+		if (entries.length === 0) {
+			throw new Error(
+				`Alpha Vantage ETF_PROFILE returned no data for "${ticker}" — not an ETF, or an unknown symbol`,
+			);
+		}
+		return entries;
+	}
+
 	// ---- universe (symbol list) path ----
 
 	private async fetchTickers(): Promise<TickerListing[]> {
@@ -326,7 +441,6 @@ export class AlphaVantageTickerDataProvider implements TickerDataProvider {
 		// and ETF. `state` defaults to "active"; we omit it to take that default.
 		const url = this.url({ function: "LISTING_STATUS" });
 		const csv = await this.getText(url);
-		console.log(csv); // TODO: remove this debug log
 		const rows = parseListingCsv(csv);
 
 		const listings: TickerListing[] = [];

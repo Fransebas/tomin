@@ -95,6 +95,68 @@ export const METRICS = {
 	},
 } as const;
 
+// ---- ETF: facts about a fund itself, not about a company's filings ----
+//
+// A separate const rather than a fourth group inside METRICS, because these
+// break both invariants a statement metric carries:
+//
+//   1. Not period-addressable. An issuer publishes only the CURRENT basket, so
+//      there is no `VOO.holdings.2025Q1` — every ETF fact is filed under the
+//      reserved LATEST period (see models.ts). A real history would mean parsing
+//      SEC N-PORT filings; until then asking for one is an error, not an empty
+//      result.
+//   2. Not all scalar. `holdings` and `sectors` are lists (Holding[] /
+//      SectorWeight[]); a statement metric is always a number.
+//
+// Keeping them out of METRICS means `Statement` and `Metric` keep meaning what
+// they meant before — a caller holding a `Metric` can still assume "scalar, has
+// a fiscal period". They still share the one metric vocabulary through GROUPS
+// below, so `isMetric` and key validation don't have to know the difference.
+export const ETF = {
+	holdings: "holdings",
+	sectors: "sectors",
+	net_assets: "net_assets",
+	expense_ratio: "expense_ratio",
+	dividend_yield: "dividend_yield",
+	portfolio_turnover: "portfolio_turnover",
+	inception_date: "inception_date",
+	leveraged: "leveraged",
+} as const;
+
+export type EtfMetric = keyof typeof ETF;
+
+export function isEtfMetric(value: string): value is EtfMetric {
+	return ETF.hasOwnProperty(value);
+}
+
+// One position in a fund's basket. `weight` is a fraction of net assets (0.0771
+// = 7.71%), never a percent number — in the DSL only Percentage carries "%"
+// semantics. `symbol` is normalized (BRK.B -> BRK_B, see normalizeSymbol) so a
+// holding's symbol can be fed straight back in as a ticker.
+export type Holding = {
+	symbol: string;
+	name?: string;
+	weight: number;
+};
+
+// A fund's exposure to one sector; same weight convention as Holding. `sector`
+// is snake_cased from the provider's free-text label ("INFORMATION TECHNOLOGY"
+// -> "information_technology"). Providers don't agree on a taxonomy, so treat it
+// as a provider-shaped string, not an enum.
+export type SectorWeight = {
+	sector: string;
+	weight: number;
+};
+
+// Every metric group, statement or not, under the name it answers to in the
+// metric slot of a key (`AAPL.income_statement.2026`, `VOO.etf.LATEST`). This is
+// the single vocabulary key validation and the group wildcard read from, so a
+// new group is registered here once instead of in each caller.
+export const GROUPS = {
+	...METRICS,
+	etf: ETF,
+} as const;
+
 // The statement categories: "income_statement" | "balance_sheet" | "cash_flow".
 export type Statement = keyof typeof METRICS;
 
@@ -109,4 +171,14 @@ export function isMetric(value: string): value is Metric {
 		|| METRICS.balance_sheet.hasOwnProperty(value)
 		|| METRICS.cash_flow.hasOwnProperty(value)
 		|| METRICS.hasOwnProperty(value);
+}
+
+// True for anything the metric slot of a point key accepts: a concrete metric in
+// any group (statement or ETF), or a group name standing in as a wildcard
+// (`income_statement`, `etf`). Deliberately not a type guard — the union it would
+// narrow to spans both scalar statement facts and list-valued ETF facts, and
+// callers that care about the difference should ask isMetric / isEtfMetric.
+export function isKnownMetric(value: string): boolean {
+	if (GROUPS.hasOwnProperty(value)) return true;
+	return Object.values(GROUPS).some((group) => group.hasOwnProperty(value));
 }

@@ -2,7 +2,7 @@
 
 // Type-only so this stays erased at compile time — TickerDataProvider imports
 // from here, and a value import would close a runtime cycle.
-import { isMetric, METRICS } from "./metrics";
+import { GROUPS, isKnownMetric } from "./metrics";
 import type { TickerListing, TickerType } from "./TickerDataProvider";
 
 export type PointTickerMetricKey = string & { readonly __brand: "CacheKey"; };
@@ -24,7 +24,18 @@ export type Granularity = "daily" | "weekly" | "monthly";
 export type QuarterPeriod = `${number}Q${1 | 2 | 3 | 4}`;
 export type FiscalYearPeriod = `${number}`;
 export type TtmPeriod = "TTM";
-export type Period = QuarterPeriod | FiscalYearPeriod | TtmPeriod;
+// The period of a fact that has no history to speak of — today, only the ETF
+// group (`VOO.holdings.LATEST`). An issuer publishes one current basket and no
+// past ones, so LATEST is not a *policy* here (the readme's "policies are not
+// keys" rule) but the fact's actual and only identity: re-fetching overwrites
+// the same row, exactly as a new filing would.
+export type LatestPeriod = typeof LATEST_PERIOD;
+export const LATEST_PERIOD = "LATEST";
+export type Period =
+	| QuarterPeriod
+	| FiscalYearPeriod
+	| TtmPeriod
+	| LatestPeriod;
 // ---- Basic validators (expand these later) ----
 function assertTicker(t: string): void {
 	if (!/^[A-Z][A-Z_]*$/.test(t)) throw new Error(`Bad ticker: ${t}`);
@@ -36,11 +47,47 @@ function assertMetric(m: string): void {
 // (`2026`), or the literal `TTM`. All three share the same segment slot in a
 // point key. Doubles as a type guard so a validated string narrows to `Period`.
 function assertPeriod(p: string): asserts p is Period {
-	if (!/^(\d{4}(Q[1-4])?|TTM)$/.test(p)) throw new Error(`Bad period: ${p}`);
+	if (!/^(\d{4}(Q[1-4])?|TTM|LATEST)$/.test(p)) {
+		throw new Error(`Bad period: ${p}`);
+	}
 }
 function assertISODate(d: string): void {
 	// structural check only; real calendar validity is a later concern
 	if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) throw new Error(`Bad date: ${d}`);
+}
+// ---- Default period: the settled-quarter window ----
+// A quarter counts as "settled" once its end is at least this many days in the
+// past. A 10-Q is due ~45 days after quarter end, so 90 days covers even slow
+// filers; the payoff is that the default period changes at most once a quarter,
+// keeping repeated script runs reproducible and cache-friendly (see the
+// readme's "Period selection" section).
+
+export const SETTLED_WINDOW_DAYS = 90;
+
+const MS_PER_DAY = 86_400_000;
+
+// The latest calendar quarter whose end is at least SETTLED_WINDOW_DAYS before
+// `today` — the window approach to the default period for a bare metric key.
+// Calendar-only for now: the documented end state picks the newest *filed*
+// statement inside the window, which handles off-calendar fiscal years (AAPL)
+// and late filers; that needs data access, so it lives upstream of this helper.
+// All arithmetic is UTC so the answer doesn't shift with the host timezone.
+export function latestSettledQuarter(today: Date = new Date()): QuarterPeriod {
+	const cutoff = new Date(today.getTime() - SETTLED_WINDOW_DAYS * MS_PER_DAY);
+	let year = cutoff.getUTCFullYear();
+	let quarter = Math.floor(cutoff.getUTCMonth() / 3) + 1;
+	// Day 0 of month 3*q is the last day of the quarter's closing month, i.e.
+	// the end of the quarter `cutoff` sits in. If the cutoff hasn't reached it,
+	// that quarter isn't over — step back one (wrapping the year at Q1).
+	const quarterEnd = Date.UTC(year, quarter * 3, 0);
+	if (cutoff.getTime() < quarterEnd) {
+		quarter -= 1;
+		if (quarter === 0) {
+			quarter = 4;
+			year -= 1;
+		}
+	}
+	return `${year}Q${quarter}` as QuarterPeriod;
 }
 // ---- Point key: e.g. VOO.revenue.2026Q3  or  VOO.revenue ----
 
@@ -220,36 +267,11 @@ export type TickersEntry = { key: TickersQuery; value: TickerListing[] };
 
 // Everything a provider can hand back and a cache can be told to store.
 export type WriteEntry = PointEntry | RangeEntry | TickersEntry;
-// The front door the script talks to when it needs a fact about a ticker.
-//
-// Modelled on a DNS resolver: it takes a key and returns the fact, hiding where
-// the answer came from. It is expected to be efficient — backed by a cache so
-// repeated lookups don't re-fetch, which is what keeps a script from taking
-// forever every run.
-//
-// It is layered: the client holds one and the server holds one. On a miss a
-// resolver recurses to the tier upstream (client -> server -> origin), and
-// every tier presents this same interface, so a caller never knows which layer
-// actually answered. Abbreviated keys are canonicalized along the way
-// (`VOO.revenue` -> `VOO.revenue.2026Q3`).
-
-export interface TickerResolver {
-	get(key: PointTickerMetricKey): Promise<ResolvedFacts>;
-	// The reserved TICKERS_QUERY: the whole investable universe, cache-first like
-	// a point key but returning the listing set directly rather than a fact map —
-	// the universe is not a per-ticker fact.
-	get(query: TickersQuery): Promise<TickerListing[]>;
-	// A range key goes through the same door — cache-first, provider on a miss —
-	// with the branded key selecting this overload. It returns the cached price
-	// series rather than a fact map (range caching is still deferred).
-	get(key: RangedTickerMetricKey): Promise<any>;
-
-	getBatch(keys: AllTickerMetricKey[]): Promise<any>;
-}// The reserved string query that asks a provider for its whole investable
+// The reserved string query that asks a provider for its whole investable
 // universe (see the `fetch` overload below). Named here so the literal lives in
 // one place — change the wire string once and every provider follows.
-
 export const TICKERS_QUERY = "tickers" as const;
+
 // A tickers query addresses the investable universe. Bare `tickers` is the whole
 // universe; `tickers.<class>` filters it to a single instrument class
 // (`tickers.etf`). The filter segment is a TickerType. Like the `all` metric
@@ -282,9 +304,9 @@ export function parseTickersFilter(query: TickersQuery): TickerType | undefined 
 export function isValidQuery(query: string): boolean {
 	let split = query.split(".");
 	if (split.length === 2) {
-		return isMetric(split[1])
+		return isKnownMetric(split[1])
 	} else if (split.length === 3) {
-		return METRICS.hasOwnProperty(split[1]) && (METRICS as any)[split[1]].hasOwnProperty(split[2]);
+		return GROUPS.hasOwnProperty(split[1]) && (GROUPS as any)[split[1]].hasOwnProperty(split[2]);
 	}
 	return false;
 }

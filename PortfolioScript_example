@@ -1,6 +1,6 @@
 
 // This is a function call example. There must be a space for the first arugment, for the rest we just need a comma, spaces are optional.
-add_inner VOO , 100% 
+add_inner VOO , 100%
 // This is an alternative syntax. Very common functions like add and add_inner are substitured to ++ and + respectively.
 ++VOO 100%
 
@@ -18,7 +18,7 @@ add COIN , LEFT%
 
 normalize 80%
 
-print 
+print
 
 print LEFT%
 
@@ -31,3 +31,16 @@ for stock in inner( QQQ ):
         print "Stock: " + stock.name + " has revenue: " + $STOCK.revenue
     print stock
 end
+
+
+
+
+
+++ VOO, 100%
+-TSLA, ALL%
+-NVDA, ALL%
+
+
+
+++GRID, 100%
+-

@@ -1,3 +1,4 @@
+import { BuiltinsRegistry } from "./builtins/BuiltinsRegistry.js";
 import { Enviroment } from "./Enviroment.js";
 import {
 	AdditiveExprContext,
@@ -30,12 +31,9 @@ import {
 } from "./generated/PortfolioScriptParser.js";
 import PortfolioScriptVisitor from "./generated/PortfolioScriptVisitor.js";
 import { Callable } from "./models/Callable.js";
-import { Percentage } from "./models/Percentage.js";
 import { ObjectInstance } from "./models/ObjectInstance.js";
+import { Percentage } from "./models/Percentage.js";
 import { Arguments, Value } from "./models/Value.js";
-import { TickerResolverImp } from "./TickerResolver/TickerResolver.js";
-import { BuiltinsRegistry } from "./builtins/BuiltinsRegistry.js";
-import { TickerResolver } from "./TickerResolver/models.js";
 import { createTickerResolver, ResolverHandle } from "./TickerResolver/createResolver.js";
 
 function tag(v: Value): string {
@@ -219,13 +217,13 @@ export default class Interpreter extends PortfolioScriptVisitor<Promise<Value>> 
 				if (typeof left === "number" && typeof right === "number")
 					return left * right;
 				if (left instanceof Percentage && right instanceof Percentage)
-					return new Percentage(left.getValue() * right.getValue());
+					return Percentage.multiply(left, right);
 				break;
 			case "/":
 				if (typeof left === "number" && typeof right === "number")
 					return left / right;
 				if (left instanceof Percentage && right instanceof Percentage)
-					return new Percentage(left.getValue() / right.getValue());
+					return Percentage.divide(left, right);
 				break;
 			default:
 				throw new Error(`Unknown operator '${op}'`);
@@ -303,13 +301,13 @@ export default class Interpreter extends PortfolioScriptVisitor<Promise<Value>> 
 				if (typeof left === "string" && typeof right === "string")
 					return left + right;
 				if (left instanceof Percentage && right instanceof Percentage)
-					return new Percentage(left.getValue() + right.getValue());
+					return Percentage.add(left, right);
 				break;
 			case "-":
 				if (typeof left === "number" && typeof right === "number")
 					return left - right;
 				if (left instanceof Percentage && right instanceof Percentage)
-					return new Percentage(left.getValue() - right.getValue());
+					return Percentage.subtract(left, right);
 				break;
 			default:
 				throw new Error(`Unknown operator '${op}'`);
