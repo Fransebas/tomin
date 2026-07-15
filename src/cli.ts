@@ -20,6 +20,7 @@ import type { TickerListing } from "./TickerResolver/TickerDataProvider.js";
 import { createProvider } from "./TickerResolver/providers/index.js";
 import Interpreter from "./Interpreter.js";
 import TickerDataCollector from "./TickerDataCollector.js";
+import { isPageable, scrollTable } from "./pager.js";
 import { describeTokens, describeTree, parse } from "./parse.js";
 
 // Load a project-root .env (git-ignored) so FMP_API_KEY and friends can live in
@@ -90,6 +91,11 @@ function formatResult(value: unknown): string {
 	return inspect(value);
 }
 
+// A Portfolio result with more than this many positions is shown through the
+// interactive pager (one window's worth of rows at a time) rather than dumped in
+// full; it doubles as the pager's window height.
+const PAGE_ROWS = 10;
+
 // Interactive session. One Interpreter lives for the whole run so variables
 // defined on one line are visible on the next; each line is parsed fresh and
 // fed to it. node:repl supplies the loop (history, Ctrl+C, .exit). Parsing and
@@ -128,7 +134,25 @@ async function cmdRepl(opts: RunOptions): Promise<void> {
 						input.endsWith("\n") ? input : input + "\n",
 					);
 					let value = await interpreter.interpret(parsed.tree);
-					callback(null, value);
+					// A value that knows how to page itself (Portfolio, and
+					// anything else implementing pagePrint) gets handed to the
+					// interactive pager on a TTY; we report undefined so the
+					// repl does not also print it. scrollTable falls back to a
+					// plain dump when it fits or there is no TTY. Everything
+					// else prints the way it always has.
+					if (
+						isPageable(value) &&
+						process.stdin.isTTY &&
+						process.stdout.isTTY
+					) {
+						await scrollTable({
+							...value.pagePrint(),
+							windowSize: PAGE_ROWS,
+						});
+						callback(null, undefined);
+					} else {
+						callback(null, value);
+					}
 				} catch (err) {
 					callback(
 						err instanceof Error ? err : new Error(String(err)),
