@@ -31,7 +31,8 @@ import {
 // `ticker_listing` is the cached investable universe (the reserved `tickers`
 // query). One row per symbol, keyed by `symbol`. `source` is a JSON array of
 // ProviderSource so a symbol carried by several providers stays traceable to all
-// of them; `name`/`exchange`/`type` are best-effort and may be NULL. We always
+// of them; `type` is always present (providers fall back to TickerType.Other),
+// while `name`/`exchange` are best-effort and may be NULL. We always
 // read the whole table at once — the row-per-symbol shape is for cross-provider
 // source merging on write (ON CONFLICT), not for per-symbol reads.
 const SCHEMA = `
@@ -49,7 +50,7 @@ CREATE TABLE IF NOT EXISTS ticker_listing (
   source     TEXT    NOT NULL,
   name       TEXT,
   exchange   TEXT,
-  type       TEXT,
+  type       TEXT    NOT NULL,
   fetched_at INTEGER NOT NULL
 ) WITHOUT ROWID;
 `;
@@ -275,9 +276,9 @@ export class SqliteTickerCache implements TickerCache {
 	// whole universe is returned; a `filter` narrows it to a single instrument
 	// class (the `tickers.<class>` query) with a WHERE on the stored `type`
 	// column, so the class filter is a plain index-free scan of the same table.
-	// `source` is stored as a JSON array; the best-effort columns come back NULL
-	// when the provider never supplied them, so they're re-omitted rather than set
-	// to null.
+	// `source` is stored as a JSON array; `type` is always present, while the
+	// best-effort columns (`name`/`exchange`) come back NULL when the provider
+	// never supplied them, so they're re-omitted rather than set to null.
 	private readTickerListings(filter?: TickerType): TickerListing[] {
 		const rows =
 			filter === undefined
@@ -292,10 +293,10 @@ export class SqliteTickerCache implements TickerCache {
 			const listing: TickerListing = {
 				symbol: r.symbol as string,
 				source: JSON.parse(r.source as string),
+				type: r.type as TickerListing["type"],
 			};
 			if (r.name != null) listing.name = r.name as string;
 			if (r.exchange != null) listing.exchange = r.exchange as string;
-			if (r.type != null) listing.type = r.type as TickerListing["type"];
 			return listing;
 		});
 	}
@@ -309,8 +310,9 @@ export class SqliteTickerCache implements TickerCache {
 
 	// Upserts a batch of listings, one row per symbol. On a symbol already present
 	// the `source` arrays are unioned in SQL (json_each + UNION dedupes) so a
-	// symbol served by several providers stays traceable to all of them, and the
-	// best-effort columns are only overwritten when the incoming value is non-null
+	// symbol served by several providers stays traceable to all of them; `type` is
+	// always present so it's overwritten outright, while the best-effort columns
+	// (`name`/`exchange`) are only overwritten when the incoming value is non-null
 	// (COALESCE), so a provider that omits `name` can't blank a known one. Runs in
 	// one transaction over a single prepared statement — the universe is ~14k rows,
 	// so per-row implicit transactions and re-parses would dominate. An invalid
@@ -331,7 +333,7 @@ export class SqliteTickerCache implements TickerCache {
          ),
          name       = COALESCE(excluded.name, ticker_listing.name),
          exchange   = COALESCE(excluded.exchange, ticker_listing.exchange),
-         type       = COALESCE(excluded.type, ticker_listing.type),
+         type       = excluded.type,
          fetched_at = excluded.fetched_at`,
 		);
 		try {
@@ -344,7 +346,7 @@ export class SqliteTickerCache implements TickerCache {
 							$src: JSON.stringify(l.source),
 							$name: l.name ?? null,
 							$exch: l.exchange ?? null,
-							$type: l.type ?? null,
+							$type: l.type,
 							$ts: ts,
 						})
 						.stepReset();

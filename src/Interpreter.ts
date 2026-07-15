@@ -139,7 +139,7 @@ export default class Interpreter extends PortfolioScriptVisitor<Promise<Value>> 
 				`'${functionName}' expects ${callee.arity()} arguments but got ${args.length}`,
 			);
 
-		return callee.call(args);
+		return callee.call(this.globalEnviroment, args);
 	};
 
 	visitIf_statement = async (ctx: If_statementContext): Promise<Value> => {
@@ -193,7 +193,7 @@ export default class Interpreter extends PortfolioScriptVisitor<Promise<Value>> 
 					throw new Error(
 						`'${value}' expects ${value.arity()} arguments but got ${args.length}`,
 					);
-				value = await value.call(args);
+				value = await value.call(this.globalEnviroment, args);
 			} else if (trailer instanceof DotTrailerContext) {
 				// This handles expressions like obj.a.b.c.xyz
 				let name = trailer.IDENTIFIER().getText();
@@ -400,6 +400,7 @@ export default class Interpreter extends PortfolioScriptVisitor<Promise<Value>> 
 		if (ctx.STRING_LIT()) return this.visitStringLit(ctx);
 		if (ctx.IDENTIFIER()) return this.visitIdentifier(ctx);
 		if (ctx.expr()) return await this.visit(ctx.expr()); // (expr)
+		if (ctx.PERCENTAGE_CONSTANT()) return this.visitPercentageConstant(ctx);
 		throw new Error("Unknown atom " + ctx.getText());
 	};
 
@@ -431,4 +432,9 @@ export default class Interpreter extends PortfolioScriptVisitor<Promise<Value>> 
 		let variableName = ctx.IDENTIFIER().getText();
 		return this.globalEnviroment.get(variableName);
 	};
+
+	private visitPercentageConstant = async (ctx: AtomContext) : Promise<Value> => {
+		let constantName = ctx.getText();
+		return this.globalEnviroment.get(constantName);
+	}
 }

@@ -112,7 +112,7 @@ describe("SqliteTickerCache (point metrics)", () => {
 		opened = await openNodePointCache();
 		const listings: TickerListing[] = [
 			{ symbol: "AAPL", source: [ProviderSource.Fmp], name: "Apple Inc.", exchange: "NASDAQ", type: TickerType.Stock },
-			{ symbol: "BND", source: [ProviderSource.Fmp] }, // best-effort fields omitted
+			{ symbol: "BND", source: [ProviderSource.Fmp], type: TickerType.Etf }, // best-effort fields omitted
 		];
 		await opened.cache.put([{ key: TICKERS_QUERY, value: listings }]);
 
@@ -126,7 +126,7 @@ describe("SqliteTickerCache (point metrics)", () => {
 		expect(aapl).toEqual(listings[0]);
 		// Omitted best-effort fields stay omitted, not null.
 		const bnd = got.find((l) => l.symbol === "BND");
-		expect(bnd).toEqual({ symbol: "BND", source: [ProviderSource.Fmp] });
+		expect(bnd).toEqual({ symbol: "BND", source: [ProviderSource.Fmp], type: TickerType.Etf });
 	});
 
 	it("filters the universe to one instrument class with `tickers.<class>`", async () => {
@@ -164,8 +164,8 @@ describe("SqliteTickerCache (point metrics)", () => {
 		const res = await opened.cache.put([{
 			key: TICKERS_QUERY,
 			value: [
-				{ symbol: "AAPL", source: [ProviderSource.Fmp] },
-				{ symbol: "BRK.B", source: [ProviderSource.Fmp] }, // should have been normalized to BRK_B
+				{ symbol: "AAPL", source: [ProviderSource.Fmp], type: TickerType.Stock },
+				{ symbol: "BRK.B", source: [ProviderSource.Fmp], type: TickerType.Stock }, // should have been normalized to BRK_B
 			] as TickerListing[],
 		}]);
 		expect(res.error).toBeUndefined();
@@ -181,11 +181,11 @@ describe("SqliteTickerCache (point metrics)", () => {
 		opened = await openNodePointCache();
 		await opened.cache.put([{
 			key: TICKERS_QUERY,
-			value: [{ symbol: "AAPL", source: [ProviderSource.Fmp] }] as TickerListing[],
+			value: [{ symbol: "AAPL", source: [ProviderSource.Fmp], type: TickerType.Stock }] as TickerListing[],
 		}]);
 		await opened.cache.put([{
 			key: TICKERS_QUERY,
-			value: [{ symbol: "AAPL", source: [ProviderSource.AlphaVantage], name: "Apple Inc." }] as TickerListing[],
+			value: [{ symbol: "AAPL", source: [ProviderSource.AlphaVantage], name: "Apple Inc.", type: TickerType.Stock }] as TickerListing[],
 		}]);
 
 		const res = await opened.cache.get(TICKERS_QUERY);

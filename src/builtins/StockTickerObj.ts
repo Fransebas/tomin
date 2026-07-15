@@ -1,10 +1,9 @@
 import { ObjectInstance } from "../models/ObjectInstance";
-import { Percentage } from "../models/Percentage";
 import { Value } from "../models/Value";
-import { Holding } from "../TickerResolver/metrics";
-import { fundamentalsKey, parsePointKey, PointTickerMetricKey } from "../TickerResolver/models";
+import { ETF } from "../TickerResolver/metrics";
 import { TickerListing, TickerType } from "../TickerResolver/TickerDataProvider";
-import { TickerResolver } from "../TickerResolver/TickerResolver";
+import { Position } from "./Position";
+import { ResolverGateway } from "./ResolverGateway";
 
 
 // TODO: the result form the get needs to be a new object (ObjectInstance).
@@ -15,7 +14,7 @@ import { TickerResolver } from "../TickerResolver/TickerResolver";
 export class StockTickerObj extends ObjectInstance {
 
 	constructor(
-		private tickerResolver: TickerResolver,
+		private gateway: ResolverGateway,
 		private ticker: TickerListing
 	) {
 		super();
@@ -32,20 +31,28 @@ export class StockTickerObj extends ObjectInstance {
 		});
 	}
 
+	// A metric access on a ticker. Locally memoized; on a miss it delegates the
+	// whole resolver round-trip *and* the hydration to the gateway — this object
+	// no longer knows how a key is built or how a raw fact becomes an interpreter
+	// value. It just fronts the ticker and caches what comes back.
 	override async get(metric: string): Promise<Value> {
 		if (this.values.has(metric)) {
 			return this.values.get(metric)!.value;
-		} else {
-			let symbol = await this.get("symbol") as string;
-			let key = fundamentalsKey(symbol, metric)
-			let result = await this.tickerResolver.get(
-				key
-			);
-			const { ticker, metric: resolved_metric, period } = parsePointKey(result.resolved[key] as PointTickerMetricKey);
-			let value = result.data[ticker][resolved_metric][period!] as Value;
-			this.setProperty(metric, value);
-			return value;
 		}
+		let symbol = await this.get("symbol") as string;
+		let value = await this.gateway.getFact(symbol, metric);
+		this.setProperty(metric, value);
+		return value;
+	}
 
+	// Typed accessor for the fund's basket. The gateway has already hydrated each
+	// holding into a Position (weight as a Percentage); this only narrows the type
+	// of an already-hydrated fact — it does no translation itself.
+	async getHoldings(): Promise<Position[]> {
+		return await this.get(ETF.holdings) as unknown as Position[];
+	}
+
+	getTicker() : TickerListing {
+		return this.ticker
 	}
 }

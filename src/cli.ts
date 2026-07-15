@@ -115,6 +115,10 @@ async function cmdRepl(opts: RunOptions): Promise<void> {
 		// interpret() logs the value on its own, so eval always reports
 		// `undefined`; this keeps the repl from echoing that too.
 		ignoreUndefined: true,
+		// Render results the same way `run`/`eval` do: a type with its own
+		// toString (Percentage, Portfolio) wins over util.inspect, which the
+		// repl's default writer would otherwise use and dump raw fields.
+		writer: formatResult,
 		eval: (input, _context, _file, callback) => {
 			if (input.trim() === "") return callback(null, undefined);
 			pending = pending.then(async () => {

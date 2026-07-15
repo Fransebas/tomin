@@ -59,7 +59,8 @@ atom:
 	| PERCENTAGE_LIT
 	| NUMBER_LIT
 	| STRING_LIT
-	| IDENTIFIER;
+	| IDENTIFIER
+	| PERCENTAGE_CONSTANT;
 // Here we are missing percentage variable like ALL% or REMAINDER%.
 
 arguments: expr (COMMA expr)*;
@@ -86,7 +87,9 @@ END: 'end';
 PERCENT: '%';
 UNDERSCORE: '_';
 
-IDENTIFIER: LETTER (LETTER | UNICODE_DIGIT)* '%'?;
+IDENTIFIER: LETTER (LETTER | UNICODE_DIGIT)*;
+
+PERCENTAGE_CONSTANT: 'ALL%';
 
 // Numbers
 

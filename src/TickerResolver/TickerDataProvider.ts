@@ -75,7 +75,7 @@ export type TickerListing = {
 	// The trading venue the symbol lists on (NASDAQ, NYSE, AMEX, ...), NOT the
 	// data provider. Best-effort: a provider that omits it leaves this undefined.
 	exchange?: string;
-	type?: TickerType;
+	type: TickerType;
 };
 
 export interface TickerDataProvider {
