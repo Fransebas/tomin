@@ -1,7 +1,8 @@
+import { Iterable } from "../models/Iterable";
 import { ObjectInstance } from "../models/ObjectInstance";
 import { Value } from "../models/Value";
 import { ETF } from "../TickerResolver/metrics";
-import { TickerListing, TickerType } from "../TickerResolver/TickerDataProvider";
+import { TickerListing } from "../TickerResolver/TickerDataProvider";
 import { Position } from "./Position";
 import { ResolverGateway } from "./ResolverGateway";
 
@@ -45,6 +46,17 @@ export class StockTickerObj extends ObjectInstance {
 		return value;
 	}
 
+	getTicker() : TickerListing {
+		return this.ticker
+	}
+}
+
+
+// A ticker that carries a basket. Only ETFs (and Portfolio, which subclasses
+// this) expose `getHoldings` — a plain StockTickerObj deliberately does not, so
+// "expand the holdings of a stock" is a type error rather than a runtime one.
+export class ETFStockTickerObj extends StockTickerObj implements Iterable {
+
 	// Typed accessor for the fund's basket. The gateway has already hydrated each
 	// holding into a Position (weight as a Percentage); this only narrows the type
 	// of an already-hydrated fact — it does no translation itself.
@@ -52,7 +64,11 @@ export class StockTickerObj extends ObjectInstance {
 		return await this.get(ETF.holdings) as unknown as Position[];
 	}
 
-	getTicker() : TickerListing {
-		return this.ticker
+	// Walking an ETF (or Portfolio, which subclasses this) with `for each` visits
+	// its holdings. `getHoldings` is overridden by Portfolio, so this single method
+	// drives both. A Position is already an ObjectInstance, so the loop body can dot
+	// into each one (`holding.symbol`, `holding.weight`) — no wrapping needed here.
+	async toIterable(): Promise<Value[]> {
+		return await this.getHoldings();
 	}
 }

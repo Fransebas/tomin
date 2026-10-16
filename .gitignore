@@ -16,6 +16,9 @@ npm-debug.log*
 .env
 .env.local
 
+# Loose credential files (keys belong in .env)
+AlapacaKeys
+
 # OS
 .DS_Store
 Thumbs.db

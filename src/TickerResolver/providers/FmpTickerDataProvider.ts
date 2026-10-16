@@ -19,7 +19,9 @@ import {
 	isTickersQuery,
 	parsePointKey,
 	parseRangeKey,
-	priceRangeKey
+	priceRangeKey,
+	PriceBar,
+	Granularity
 } from "../models";
 import { METRICS, Metric } from "../metrics";
 
@@ -242,6 +244,36 @@ function fmpRowToPeriod(row: Record<string, unknown>): Period | undefined {
 	return undefined;
 }
 
+// FMP mostly returns price fields as numbers, but be tolerant of numeric strings
+// too; anything that isn't a finite number becomes undefined so the caller skips it.
+function toNumber(value: unknown): number | undefined {
+	if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
+	if (typeof value === "string" && value !== "") {
+		const n = Number(value);
+		return Number.isFinite(n) ? n : undefined;
+	}
+	return undefined;
+}
+
+// One FMP historical bar -> the canonical PriceBar shape both providers write.
+// A bar without a date or a usable close is unusable and dropped. `adjClose` is
+// only set when FMP carries an adjusted close (`full` series); it's read from the
+// two field names FMP has used across API versions.
+function fmpBarToPriceBar(row: Record<string, unknown>): PriceBar | undefined {
+	const date = typeof row.date === "string" ? row.date.slice(0, 10) : undefined;
+	const close = toNumber(row.close) ?? toNumber(row.price);
+	if (date === undefined || close === undefined) return undefined;
+	return {
+		date,
+		open: toNumber(row.open),
+		high: toNumber(row.high),
+		low: toNumber(row.low),
+		close,
+		adjClose: toNumber(row.adjClose) ?? toNumber(row.adjustedClose),
+		volume: toNumber(row.volume),
+	};
+}
+
 export class FmpTickerDataProvider implements TickerDataProvider {
 	private readonly apiKey: string;
 	private readonly baseUrl: string;
@@ -323,13 +355,13 @@ export class FmpTickerDataProvider implements TickerDataProvider {
 	private async fetchRange(
 		key: RangedTickerMetricKey,
 	): Promise<RangeEntry[]> {
-		const { ticker, metric, granularity, from, to } = parseRangeKey(key);
+		const { ticker, metric, granularity } = parseRangeKey(key);
 		if (metric !== PRICE_METRIC) {
 			throw new Error(
 				`FMP provider only serves the "${PRICE_METRIC}" range metric, got "${metric}" (key ${key})`,
 			);
 		}
-		if (granularity !== undefined && granularity !== "daily") {
+		if (granularity !== undefined && granularity !== Granularity.Daily) {
 			// historical-price-full is a daily series; weekly/monthly would need a
 			// separate endpoint or downsampling. Fail loudly rather than lie.
 			throw new Error(
@@ -337,10 +369,13 @@ export class FmpTickerDataProvider implements TickerDataProvider {
 			);
 		}
 
-		const query: Record<string, string> = { symbol: ticker };
-		if (from !== undefined) query.from = from;
-		if (to !== undefined) query.to = to;
-		const url = this.url(`/historical-price-eod/full`, query);
+		// Like a fundamentals fetch, we pull as much history as FMP will give and
+		// let the cache serve any sub-window from it — so the read key's from/to are
+		// deliberately ignored, and the URL carries NO `limit` (the `limit` param
+		// truncates the series to a handful of bars rather than paging it).
+		const url = this.unlimitedUrl(`/historical-price-eod/full`, {
+			symbol: ticker,
+		});
 		const doc = await this.getJson(url);
 		// stable returns a flat array of daily bars; the legacy API wrapped them in
 		// `{ symbol, historical: [...] }`. Accept either.
@@ -353,16 +388,23 @@ export class FmpTickerDataProvider implements TickerDataProvider {
 			);
 		}
 
-		// Canonicalize the key we return so the requested (possibly abbreviated)
-		// key and the stored one share an identity. The series itself is the value.
+		// Normalize to the canonical PriceBar shape so an FMP-warmed series is
+		// byte-identical to an Alpha-Vantage-warmed one; bars without a date/close
+		// are dropped. The whole series is one entry under the bare (windowless)
+		// daily key — the cache fans it out per day.
+		const bars: PriceBar[] = [];
+		for (const row of historical as Record<string, unknown>[]) {
+			const bar = fmpBarToPriceBar(row);
+			if (bar !== undefined) bars.push(bar);
+		}
 		const canonical = priceRangeKey(
 			ticker,
 			PRICE_METRIC,
-			from,
-			to,
-			"daily",
+			undefined,
+			undefined,
+			Granularity.Daily,
 		);
-		return [{ key: canonical, value: historical }];
+		return [{ key: canonical, value: bars }];
 	}
 
 	// ---- universe (symbol list) path ----
@@ -402,11 +444,16 @@ export class FmpTickerDataProvider implements TickerDataProvider {
 
 	// ---- http ----
 
-	// Like `url()` but WITHOUT the `limit` param — for endpoints (e.g. the symbol
-	// list) where a limit would truncate the result rather than page it.
-	private listUrl(path: string): string {
-		const params = new URLSearchParams({ apikey: this.apiKey });
+	// Like `url()` but WITHOUT the `limit` param — for endpoints (the symbol list,
+	// the full price series) where a limit would truncate the result rather than
+	// page it.
+	private unlimitedUrl(path: string, query: Record<string, string> = {}): string {
+		const params = new URLSearchParams({ ...query, apikey: this.apiKey });
 		return `${this.baseUrl}${path}?${params.toString()}`;
+	}
+
+	private listUrl(path: string): string {
+		return this.unlimitedUrl(path);
 	}
 
 	private url(path: string, query: Record<string, string>): string {

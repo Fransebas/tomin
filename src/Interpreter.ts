@@ -30,7 +30,8 @@ import {
 	XorExprContext,
 } from "./generated/PortfolioScriptParser.js";
 import PortfolioScriptVisitor from "./generated/PortfolioScriptVisitor.js";
-import { Callable } from "./models/Callable.js";
+import { Callable, describeArity } from "./models/Callable.js";
+import { isIterable } from "./models/Iterable.js";
 import { ObjectInstance } from "./models/ObjectInstance.js";
 import { Percentage } from "./models/Percentage.js";
 import { Arguments, Value } from "./models/Value.js";
@@ -45,7 +46,7 @@ export default class Interpreter extends PortfolioScriptVisitor<Promise<Value>> 
 	private globalEnviroment = new Enviroment();
 
 	private constructor(
-		private resolverHandle : ResolverHandle
+		private resolverHandle: ResolverHandle
 	) {
 		super();
 	}
@@ -86,7 +87,6 @@ export default class Interpreter extends PortfolioScriptVisitor<Promise<Value>> 
 		this.resolverHandle.close();
 	}
 
-	// TODO: temporary stubs for testing — revisit before finalising
 	visitProgram = async (ctx: ProgramContext): Promise<Value> => {
 		let last: Value = null;
 		for (const declarations of ctx.declarations_list()) {
@@ -108,7 +108,6 @@ export default class Interpreter extends PortfolioScriptVisitor<Promise<Value>> 
 		return null;
 	};
 
-	// TODO: temporary stub — only handles expr_statement; other branches still throw
 	visitStatement = async (ctx: StatementContext): Promise<Value> => {
 		if (ctx.expr_statement()) return await this.visit(ctx.expr_statement());
 		if (ctx.line_function_call())
@@ -118,9 +117,23 @@ export default class Interpreter extends PortfolioScriptVisitor<Promise<Value>> 
 		return null;
 	};
 
-	// TODO: temporary stub — revisit before finalising
 	visitExpr_statement = async (ctx: Expr_statementContext): Promise<Value> => {
-		return await this.visit(ctx.expr());
+		let value = await this.visit(ctx.expr());
+		// A bare zero-arity callable as a whole statement (e.g. `normalize`) is a
+		// call: there's nothing else you could mean by naming it here, and the
+		// line-function/paren forms can't express a no-argument call.
+		if (value instanceof Callable) {
+			if (value.minArity() === 0) {
+				return await value.call(this.globalEnviroment, []);
+			}
+			// A callable that requires arguments named bare as a statement is almost
+			// certainly a mistake (a forgotten call): it can't be auto-invoked and
+			// its value is discarded, so flag it rather than silently no-op.
+			throw new Error(
+				`'${value}' expects ${value.minArity()} arguments but was used as a bare statement; call it with arguments`,
+			);
+		}
+		return value;
 	};
 
 	visitLine_function_call = async (ctx: Line_function_callContext): Promise<Value> => {
@@ -134,9 +147,9 @@ export default class Interpreter extends PortfolioScriptVisitor<Promise<Value>> 
 
 		let args: Arguments = await this.visit(ctx.arguments()) as Arguments;
 
-		if (callee.arity() != args.length)
+		if (args.length < callee.minArity() || args.length > callee.arity())
 			throw new Error(
-				`'${functionName}' expects ${callee.arity()} arguments but got ${args.length}`,
+				`'${functionName}' expects ${describeArity(callee.minArity(), callee.arity())} arguments but got ${args.length}`,
 			);
 
 		return callee.call(this.globalEnviroment, args);
@@ -170,7 +183,25 @@ export default class Interpreter extends PortfolioScriptVisitor<Promise<Value>> 
 	};
 
 	visitFor_statement = async (ctx: For_statementContext): Promise<Value> => {
-		throw new Error("Not implemented");
+		let variable = ctx.IDENTIFIER().getText();
+		if (this.globalEnviroment.has(variable)) {
+			throw new Error(`Variable '${variable}' for loop already defined`);
+		}
+
+		let iterableExpression = await this.visit(ctx.expr());
+		if (!isIterable(iterableExpression)) {
+			throw new Error(`Expression in for loop is not iterable`);
+		}
+
+		for (let iterableValue of await iterableExpression.toIterable()) {
+			// Rebind the loop variable each iteration; it is not a constant
+			// because we redefine it every pass over the sequence.
+			this.globalEnviroment.define(variable, iterableValue);
+			for (let statement of ctx.statement_list()) {
+				await this.visit(statement);
+			}
+		}
+		return null;
 	};
 
 	visitChainedExpr = async (ctx: ChainedExprContext): Promise<Value> => {
@@ -186,12 +217,13 @@ export default class Interpreter extends PortfolioScriptVisitor<Promise<Value>> 
 					throw new Error(
 						`Trying to call on ${value} which is not callable`,
 					);
-				let args: Arguments = await this.visit(
-					trailer.arguments(),
-				) as Arguments;
-				if (value.arity() != args.length)
+				let args: Arguments = []
+				if (trailer.arguments()) {
+					args = await this.visit(trailer.arguments()) as Arguments;
+				}
+				if (args.length < value.minArity() || args.length > value.arity())
 					throw new Error(
-						`'${value}' expects ${value.arity()} arguments but got ${args.length}`,
+						`'${value}' expects ${describeArity(value.minArity(), value.arity())} arguments but got ${args.length}`,
 					);
 				value = await value.call(this.globalEnviroment, args);
 			} else if (trailer instanceof DotTrailerContext) {
@@ -383,7 +415,6 @@ export default class Interpreter extends PortfolioScriptVisitor<Promise<Value>> 
 		throw new Error(`Cannot apply 'or' to ${tag(left)} and ${tag(right)}`);
 	};
 
-	// TODO: temporary stub — revisit before finalising
 	visitPlainAtom = async (ctx: PlainAtomContext): Promise<Value> => {
 		return await this.visit(ctx.atom());
 	};
@@ -433,7 +464,7 @@ export default class Interpreter extends PortfolioScriptVisitor<Promise<Value>> 
 		return this.globalEnviroment.get(variableName);
 	};
 
-	private visitPercentageConstant = async (ctx: AtomContext) : Promise<Value> => {
+	private visitPercentageConstant = async (ctx: AtomContext): Promise<Value> => {
 		let constantName = ctx.getText();
 		return this.globalEnviroment.get(constantName);
 	}

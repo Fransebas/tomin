@@ -26,7 +26,7 @@ line_function_call: op=(IDENTIFIER | '+' | '++' | '~' | '~~') arguments NEWLINE;
 
 if_statement: IF expr COLON statement* else_statement? END;
 
-for_statement: FOR IDENTIFIER IN expr COLON statement* END;
+for_statement: FOR EACH IDENTIFIER IN expr COLON statement* END;
 
 else_statement: ELSE COLON statement*;
 
@@ -51,7 +51,7 @@ chain_expr:
 	| atom PERCENT	# PercentageExpr;
 
 trailer:
-	L_PAREN arguments R_PAREN	# CallTrailer
+	L_PAREN arguments? R_PAREN	# CallTrailer
 	| DOT IDENTIFIER			# DotTrailer;
 
 atom:
@@ -82,6 +82,7 @@ DOT: '.';
 IF: 'if';
 ELSE: 'else';
 FOR: 'for';
+EACH: 'each';
 IN: 'in';
 END: 'end';
 PERCENT: '%';

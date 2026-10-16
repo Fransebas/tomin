@@ -1,3 +1,4 @@
+import { ObjectInstance } from "../models/ObjectInstance";
 import { Percentage } from "../models/Percentage";
 
 // One position in a portfolio's basket, interpreter-layer. This is the DSL-side
@@ -6,8 +7,19 @@ import { Percentage } from "../models/Percentage";
 // interpreter only `Percentage` carries "%" semantics. The resolver never
 // produces this shape — the crossing from `Holding` to `Position` happens once,
 // in the hydration layer (hydration.ts), at the ResolverGateway boundary.
-export type Position = {
-	symbol: string;
-	name?: string;
-	weight: Percentage;
-};
+//
+// It is an ObjectInstance so a `for each holding in <etf>` loop yields values the
+// loop body can dot into (`holding.symbol`, `holding.name`, `holding.weight`).
+// The same fields stay exposed directly for the portfolio arithmetic in Portfolio.
+export class Position extends ObjectInstance {
+	constructor(
+		readonly symbol: string,
+		readonly weight: Percentage,
+		readonly name?: string,
+	) {
+		super();
+		this.values.set("symbol", { value: symbol, isConstant: true });
+		this.values.set("name", { value: name ?? null, isConstant: true });
+		this.values.set("weight", { value: weight, isConstant: true });
+	}
+}

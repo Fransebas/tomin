@@ -5,12 +5,16 @@ import {
 	isRangedKey,
 	isTickersQuery,
 	parsePointKey,
+	parseRangeKey,
+	priceRangeKey,
+	PriceBar,
 	LATEST_PERIOD,
 	TICKERS_QUERY,
 	TickersQuery,
 	PointEntry,
 	RangeEntry,
 	TickersEntry,
+	Granularity,
 } from "../models";
 import {
 	TickerDataProvider,
@@ -155,6 +159,11 @@ export type AlphaVantageProviderOptions = {
 	apiKey: string;
 	// Defaults to the documented query host. Overridable for a proxy.
 	baseUrl?: string;
+	// How much daily price history to request: "compact" (latest 100 bars, free)
+	// or "full" (~20 years). `outputsize=full` is a PREMIUM feature on
+	// TIME_SERIES_DAILY, so the default is "compact" — the price path works on a
+	// free key out of the box, and a premium key opts into full history here.
+	outputSize?: "compact" | "full";
 	// Injectable for tests; defaults to the global fetch (Node 18+ / browser).
 	fetchImpl?: typeof fetch;
 	// When true, log each request URL (apikey redacted) and its raw response body
@@ -163,6 +172,32 @@ export type AlphaVantageProviderOptions = {
 };
 
 const DEFAULT_BASE_URL = "https://www.alphavantage.co/query";
+
+// The only metric served by the range (price) path today.
+const PRICE_METRIC = "price";
+
+// One row of Alpha Vantage's `Time Series (Daily)` map -> the canonical PriceBar
+// both providers write. Alpha Vantage numbers its fields ("1. open", "4. close",
+// ...) and returns them as strings; volume is field 5 on the free TIME_SERIES_DAILY
+// and field 6 on the premium adjusted variant, so read either. `adjusted close`
+// exists only on the adjusted function, so `adjClose` stays undefined on the free
+// tier. A row without a usable close is dropped.
+function avBarToPriceBar(
+	date: string,
+	row: Record<string, unknown>,
+): PriceBar | undefined {
+	const close = parseAvNumber(row["4. close"]);
+	if (close === undefined) return undefined;
+	return {
+		date,
+		open: parseAvNumber(row["1. open"]),
+		high: parseAvNumber(row["2. high"]),
+		low: parseAvNumber(row["3. low"]),
+		close,
+		adjClose: parseAvNumber(row["5. adjusted close"]),
+		volume: parseAvNumber(row["5. volume"]) ?? parseAvNumber(row["6. volume"]),
+	};
+}
 
 // Alpha Vantage dates each report by the last day of its fiscal quarter
 // (`fiscalDateEnding: "2023-09-30"`). Derive the canonical `YYYYQ[1-4]` from the
@@ -296,6 +331,7 @@ function parseListingCsv(text: string): Record<string, string>[] {
 export class AlphaVantageTickerDataProvider implements TickerDataProvider {
 	private readonly apiKey: string;
 	private readonly baseUrl: string;
+	private readonly outputSize: "compact" | "full";
 	private readonly fetchImpl: typeof fetch;
 	private readonly verbose: boolean;
 
@@ -305,6 +341,7 @@ export class AlphaVantageTickerDataProvider implements TickerDataProvider {
 		}
 		this.apiKey = options.apiKey;
 		this.baseUrl = (options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/$/, "");
+		this.outputSize = options.outputSize ?? "compact";
 		this.fetchImpl = options.fetchImpl ?? fetch;
 		this.verbose = options.verbose ?? false;
 	}
@@ -322,10 +359,7 @@ export class AlphaVantageTickerDataProvider implements TickerDataProvider {
 			return [{ key: TICKERS_QUERY, value: await this.fetchTickers() }];
 		}
 		if (isRangedKey(key)) {
-			// Range (price) keys aren't served yet; fail loudly rather than lie.
-			throw new Error(
-				`Alpha Vantage provider serves only point (fundamentals) keys, got range key "${key}"`,
-			);
+			return this.fetchRange(key);
 		}
 		return this.fetchPoint(key);
 	}
@@ -386,6 +420,64 @@ export class AlphaVantageTickerDataProvider implements TickerDataProvider {
 		collect(annual, fiscalDateToYear);
 		collect(quarterly, fiscalDateToQuarter);
 		return entries;
+	}
+
+	// ---- range (price) path ----
+
+	// Like a fundamentals fetch, we ask for as much history as the key allows and
+	// let the cache serve any sub-window from it — so the read key's from/to are
+	// ignored. How much that is depends on the plan: "full" (~20 years) needs a
+	// premium key, so the default is "compact" (latest 100 bars) and a premium
+	// caller opts into full via `outputSize`. The series comes back as one entry
+	// under the bare (windowless) daily key.
+	private async fetchRange(
+		key: RangedTickerMetricKey,
+	): Promise<RangeEntry[]> {
+		const { ticker, metric, granularity } = parseRangeKey(key);
+		if (metric !== PRICE_METRIC) {
+			throw new Error(
+				`Alpha Vantage provider only serves the "${PRICE_METRIC}" range metric, got "${metric}" (key ${key})`,
+			);
+		}
+		if (granularity !== undefined && granularity !== Granularity.Daily) {
+			// TIME_SERIES_DAILY is a daily series; weekly/monthly would need the
+			// TIME_SERIES_WEEKLY/MONTHLY functions. Fail loudly rather than lie.
+			throw new Error(
+				`Alpha Vantage provider only serves daily "${PRICE_METRIC}", got granularity "${granularity}"`,
+			);
+		}
+
+		const url = this.url({
+			function: "TIME_SERIES_DAILY",
+			symbol: ticker,
+			outputsize: this.outputSize,
+		});
+		const doc = (await this.getJson(url)) as Record<string, unknown>;
+		const series = doc["Time Series (Daily)"];
+		if (series === undefined || typeof series !== "object") {
+			throw new Error(
+				`Alpha Vantage TIME_SERIES_DAILY for ${ticker} had no "Time Series (Daily)" map`,
+			);
+		}
+
+		// Normalize to the canonical PriceBar shape so an AV-warmed series is
+		// byte-identical to an FMP-warmed one; bars without a usable close are
+		// dropped.
+		const bars: PriceBar[] = [];
+		for (const [date, row] of Object.entries(
+			series as Record<string, Record<string, unknown>>,
+		)) {
+			const bar = avBarToPriceBar(date, row);
+			if (bar !== undefined) bars.push(bar);
+		}
+		const canonical = priceRangeKey(
+			ticker,
+			PRICE_METRIC,
+			undefined,
+			undefined,
+			Granularity.Daily,
+		);
+		return [{ key: canonical, value: bars }];
 	}
 
 	// ---- ETF profile (composition) path ----

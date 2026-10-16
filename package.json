@@ -8,6 +8,7 @@
     "start": "tsx src/main.ts",
     "cli": "tsx src/cli.ts",
     "playground": "tsx src/playground.ts",
+    "build-prices": "tsx src/TickerResolver/providers/local/buildLocalPriceDb.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "format": "prettier --write \"{src,TickerResolver}/**/*.ts\""

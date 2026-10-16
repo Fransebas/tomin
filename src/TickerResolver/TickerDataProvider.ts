@@ -49,6 +49,10 @@ export enum TickerType {
 export enum ProviderSource {
 	Fmp = "fmp",
 	AlphaVantage = "alphavantage",
+	// The local prices.sqlite DB (Stooq daily dump): no network, no API key.
+	Local = "local",
+	// Alpaca's Market Data API (data.alpaca.markets): daily price bars only.
+	Alpaca = "alpaca",
 }
 
 // Share-class tickers are spelled differently per feed (BRK.B on some, BRK-B on

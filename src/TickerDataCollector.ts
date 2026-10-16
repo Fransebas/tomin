@@ -8,14 +8,13 @@ import {
 	TrailerExprContext,
 } from "./generated/PortfolioScriptParser.js";
 import PortfolioScriptVisitor from "./generated/PortfolioScriptVisitor.js";
-import { ResolverHandle } from "./TickerResolver/createResolver.js";
 import {
 	AllTickerMetricKey,
 	isValidQuery,
 	TICKERS_QUERY,
 } from "./TickerResolver/models.js";
-import { TickerResolver } from "./TickerResolver/TickerResolver.js";
 import { TickerListing } from "./TickerResolver/TickerDataProvider.js";
+import { TickerResolver } from "./TickerResolver/TickerResolver.js";
 
 type DependencyCollectorOpts = {
 	source: string;

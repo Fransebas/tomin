@@ -1,7 +1,9 @@
 import type { Database } from "@sqlite.org/sqlite-wasm";
 import {
 	AllTickerMetricKey,
+	Granularity,
 	PointTickerMetricKey,
+	PriceBar,
 	RangedTickerMetricKey,
 	TickersQuery,
 	TICKERS_QUERY,
@@ -9,6 +11,7 @@ import {
 	isRangedKey,
 	isTickersQuery,
 	parsePointKey,
+	parseRangeKey,
 	parseTickersFilter,
 	WriteEntry,
 } from "../models";
@@ -61,6 +64,72 @@ CREATE TABLE IF NOT EXISTS ticker_listing (
 // metrics), so it only ever appears on the read path.
 const ALL_METRICS = "all";
 
+// ---- Range (price series) storage ----
+//
+// A range key names a *series*, not a single fact: the providers pull a ticker's
+// whole price history and hand it back as one RangeEntry whose value is a
+// PriceBar[] under the bare, windowless key (`@VOO.price.daily`). The cache fans
+// that array out to one row per bar so any sub-window read is a plain date-range
+// scan — ISO dates sort lexically, so `from`/`to` bounds are string comparisons.
+//
+// One table per granularity (daily/weekly/monthly). The three hold the identical
+// PriceBar shape, so the granularity column would be redundant — the table name
+// carries it instead, and each table's PK is just (ticker, metric, date). Unlike
+// point_metric, a bar is a closed record of numbers, so the columns are the
+// PriceBar fields outright (no JSON blob): that keeps them queryable (MIN/MAX/AVG
+// on close) and cheap. `close`/`date` are the only guaranteed fields; the rest
+// are best-effort and stored NULL when the source omits them.
+const GRANULARITIES = [
+	Granularity.Daily,
+	Granularity.Weekly,
+	Granularity.Monthly,
+] as const;
+
+// The physical table backing a granularity. Interpolated into SQL, so it must
+// only ever come from this fixed set — never a raw key segment. The `Granularity`
+// param is compile-time only: parseRangeKey *casts* the key's granularity segment
+// rather than validating it, so a malformed key (`@VOO.price.hourly`) reaches here
+// as an arbitrary string. Reject it with a clear error rather than let it build a
+// `range_bar_hourly` name that fails later as an opaque "no such table".
+function rangeTable(granularity: Granularity): string {
+	if (!(GRANULARITIES as readonly string[]).includes(granularity)) {
+		throw new Error(`Unknown range granularity: ${granularity}`);
+	}
+	return `range_bar_${granularity}`;
+}
+
+const RANGE_SCHEMA = GRANULARITIES.map(
+	(g) => `
+CREATE TABLE IF NOT EXISTS ${rangeTable(g)} (
+  ticker      TEXT    NOT NULL,
+  metric      TEXT    NOT NULL,
+  date        TEXT    NOT NULL,
+  open        REAL,
+  high        REAL,
+  low         REAL,
+  close       REAL    NOT NULL,
+  adj_close   REAL,
+  volume      REAL,
+  fetched_at  INTEGER NOT NULL,
+  PRIMARY KEY (ticker, metric, date)
+) WITHOUT ROWID;
+`,
+).join("\n");
+
+// One range_bar row -> the canonical PriceBar. `date`/`close` are NOT NULL; every
+// other column is re-omitted (not set to null) when NULL, so a bar round-trips to
+// the same shape the provider wrote — matching how readTickerListings drops
+// absent best-effort fields.
+function rowToPriceBar(r: Record<string, unknown>): PriceBar {
+	const bar: PriceBar = { date: r.date as string, close: r.close as number };
+	if (r.open != null) bar.open = r.open as number;
+	if (r.high != null) bar.high = r.high as number;
+	if (r.low != null) bar.low = r.low as number;
+	if (r.adj_close != null) bar.adjClose = r.adj_close as number;
+	if (r.volume != null) bar.volume = r.volume as number;
+	return bar;
+}
+
 // A TickerCache backed by SQLite (sqlite-wasm), point metrics only for now.
 //
 // The class is deliberately runtime-agnostic: it holds an already-opened OO1
@@ -69,11 +138,12 @@ const ALL_METRICS = "all";
 // browser, an in-memory connection seeded from a file in Node — is the caller's
 // job (see the `open*` factories). That keeps this one file valid in both.
 export class SqliteTickerCache implements TickerCache {
-	private constructor(private readonly db: Database) {}
+	private constructor(private readonly db: Database) { }
 
 	// Creates the schema (idempotent) and returns the cache.
 	static create(db: Database): SqliteTickerCache {
 		db.exec(SCHEMA);
+		db.exec(RANGE_SCHEMA);
 		return new SqliteTickerCache(db);
 	}
 
@@ -102,10 +172,39 @@ export class SqliteTickerCache implements TickerCache {
 				};
 			}
 			if (isRangedKey(key)) {
-				// Range caching is deferred. Report a miss (not an error) so once the
-				// resolver's ranged reads are wired up they fall through to the provider
-				// instead of treating the unimplemented store as a hard failure.
-				return { status: CacheResponseStatus.MISS, entries: [] };
+				// A ranged read is a date-window scan over the fanned-out bars. The
+				// key's from/to (either may be absent) bound the window; absent means
+				// unbounded on that side, so `@VOO.price.daily` with no bounds returns
+				// the whole stored series. Granularity, unlike the bounds, is required
+				// (an abbreviated key is rejected below). No bars in the window is a
+				// MISS — the caller can't
+				// distinguish "nothing cached" from "wrong window" any other way, and
+				// the resolver then falls through to the provider. The single entry
+				// echoes the requested key with the PriceBar[] window as its value,
+				// mirroring the one-entry-per-series shape a provider hands back.
+				const { ticker, metric, granularity, from, to } = parseRangeKey(key);
+				if (granularity === undefined) {
+					return {
+						status: CacheResponseStatus.ERROR,
+						error:
+							"Abbreviated key has no granularity, cache doesn't support abbreviations",
+						entries: [],
+					};
+				}
+				const bars = this.readRangeBars(
+					rangeTable(granularity),
+					ticker,
+					metric,
+					from,
+					to,
+				);
+				if (bars.length === 0) {
+					return { status: CacheResponseStatus.MISS, entries: [] };
+				}
+				return {
+					status: CacheResponseStatus.HIT,
+					entries: [{ key, timestamp, value: bars }],
+				};
 			}
 			const { ticker, metric, period } = parsePointKey(key);
 			if (period === undefined) {
@@ -190,9 +289,26 @@ export class SqliteTickerCache implements TickerCache {
 				return undefined;
 			}
 			if (isRangedKey(entry.key)) {
-				// Silently ignore ranged entries so a mixed provider batch (a point
-				// fetch can co-return neighbours) still persists its point facts
-				// instead of failing wholesale.
+				// A range entry's value is the whole PriceBar[] series (as a provider
+				// hands it back); fan it out to one row per bar so sub-window reads are
+				// plain date scans. The key's from/to are ignored on write — each bar
+				// carries its own date, and providers write the windowless key anyway.
+				const { ticker, metric, granularity } = parseRangeKey(entry.key);
+				const bars = entry.value;
+				if (!Array.isArray(bars)) {
+					return `Range entry value must be a PriceBar[]: ${entry.key}`;
+				}
+				if (granularity === undefined) {
+					// Providers hand back fully canonical keys, so a missing granularity
+					// here is a real bug upstream, not an abbreviation to tolerate.
+					return `Refusing to store range entry without a granularity: ${entry.key}`;
+				}
+				this.writeRangeBars(
+					rangeTable(granularity),
+					ticker,
+					metric,
+					bars as PriceBar[],
+				);
 				return undefined;
 			}
 			const { ticker, metric, period } = parsePointKey(entry.key);
@@ -240,9 +356,33 @@ export class SqliteTickerCache implements TickerCache {
 				return { deleted: this.db.changes() };
 			}
 			if (isRangedKey(key)) {
-				// Ranged facts aren't stored yet (see `put`/`get`), so there's
-				// nothing to remove. Mirror those paths and no-op rather than error.
-				return { deleted: 0 };
+				// Drop bars in the key's window — the delete-side counterpart of the
+				// ranged read. Unlike get/put, an abbreviated key (no granularity) is
+				// honored rather than refused: a delete removes everything the key
+				// *covers*, and `@VOO.price` covers the ticker's price at every
+				// granularity, so it fans across all three tables. from/to bound the
+				// window the same way in each; both absent drops the whole series.
+				const { ticker, metric, granularity, from, to } = parseRangeKey(key);
+				const tables =
+					granularity === undefined
+						? GRANULARITIES.map(rangeTable)
+						: [rangeTable(granularity)];
+				let where = "ticker=$t AND metric=$m";
+				const bind: Record<string, string> = { $t: ticker, $m: metric };
+				if (from !== undefined) {
+					where += " AND date >= $from";
+					bind.$from = from;
+				}
+				if (to !== undefined) {
+					where += " AND date <= $to";
+					bind.$to = to;
+				}
+				let deleted = 0;
+				for (const table of tables) {
+					this.db.exec(`DELETE FROM ${table} WHERE ${where}`, { bind });
+					deleted += this.db.changes();
+				}
+				return { deleted };
 			}
 			const { ticker, metric, period } = parsePointKey(key);
 			if (period === undefined) {
@@ -272,6 +412,90 @@ export class SqliteTickerCache implements TickerCache {
 		}
 	}
 
+	// Reads the fanned-out bars back into a PriceBar[], newest-last. The optional
+	// from/to bound the scan (inclusive); either absent leaves that side open, so
+	// no bounds returns the whole stored series. ISO dates sort lexically, so the
+	// bounds and the ORDER BY are plain string comparisons — the reason the readme
+	// mandates the `YYYY-MM-DD` form. `table` is a fixed name from `rangeTable`,
+	// never a raw key segment, so interpolating it into the SQL is safe.
+	private readRangeBars(
+		table: string,
+		ticker: string,
+		metric: string,
+		from?: string,
+		to?: string,
+	): PriceBar[] {
+		let sql = `SELECT date, open, high, low, close, adj_close, volume FROM ${table} WHERE ticker=$t AND metric=$m`;
+		const bind: Record<string, string> = { $t: ticker, $m: metric };
+		if (from !== undefined) {
+			sql += " AND date >= $from";
+			bind.$from = from;
+		}
+		if (to !== undefined) {
+			sql += " AND date <= $to";
+			bind.$to = to;
+		}
+		sql += " ORDER BY date";
+		return this.db.selectObjects(sql, bind).map(rowToPriceBar);
+	}
+
+	// Upserts a fanned-out series, one row per bar, in a single transaction over a
+	// prepared statement — a warmed price history is thousands of bars, so per-row
+	// implicit transactions and re-parses would dominate (same reasoning as
+	// writeTickerListings). On a re-fetch the same (ticker, metric, date) row is
+	// overwritten. A bar missing its two guaranteed fields (`date`, `close`) is
+	// skipped rather than stored as a NOT NULL violation that fails the batch;
+	// the absent best-effort fields bind as NULL.
+	private writeRangeBars(
+		table: string,
+		ticker: string,
+		metric: string,
+		bars: PriceBar[],
+	): void {
+		const ts = Date.now();
+		const stmt = this.db.prepare(
+			`INSERT INTO ${table} (ticker, metric, date, open, high, low, close, adj_close, volume, fetched_at)
+       VALUES ($t, $m, $d, $o, $h, $l, $c, $a, $v, $ts)
+       ON CONFLICT(ticker, metric, date) DO UPDATE SET
+         open       = excluded.open,
+         high       = excluded.high,
+         low        = excluded.low,
+         close      = excluded.close,
+         adj_close  = excluded.adj_close,
+         volume     = excluded.volume,
+         fetched_at = excluded.fetched_at`,
+		);
+		try {
+			this.db.transaction(() => {
+				for (const bar of bars) {
+					if (
+						bar == null ||
+						typeof bar.date !== "string" ||
+						typeof bar.close !== "number"
+					) {
+						continue;
+					}
+					stmt
+						.bind({
+							$t: ticker,
+							$m: metric,
+							$d: bar.date,
+							$o: bar.open ?? null,
+							$h: bar.high ?? null,
+							$l: bar.low ?? null,
+							$c: bar.close,
+							$a: bar.adjClose ?? null,
+							$v: bar.volume ?? null,
+							$ts: ts,
+						})
+						.stepReset();
+				}
+			});
+		} finally {
+			stmt.finalize();
+		}
+	}
+
 	// Reads the cached universe back into TickerListings. With no `filter` the
 	// whole universe is returned; a `filter` narrows it to a single instrument
 	// class (the `tickers.<class>` query) with a WHERE on the stored `type`
@@ -283,12 +507,12 @@ export class SqliteTickerCache implements TickerCache {
 		const rows =
 			filter === undefined
 				? this.db.selectObjects(
-						"SELECT symbol, source, name, exchange, type FROM ticker_listing",
-					)
+					"SELECT symbol, source, name, exchange, type FROM ticker_listing",
+				)
 				: this.db.selectObjects(
-						"SELECT symbol, source, name, exchange, type FROM ticker_listing WHERE type = $type",
-						{ $type: filter },
-					);
+					"SELECT symbol, source, name, exchange, type FROM ticker_listing WHERE type = $type",
+					{ $type: filter },
+				);
 		return rows.map((r) => {
 			const listing: TickerListing = {
 				symbol: r.symbol as string,

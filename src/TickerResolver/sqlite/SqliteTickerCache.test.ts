@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CacheResponseStatus } from "../TickerCache";
-import { fundamentalsKey, priceRangeKey, TICKERS_QUERY } from "../models";
+import { fundamentalsKey, Granularity, priceRangeKey, PriceBar, TICKERS_QUERY } from "../models";
 import { ProviderSource, TickerType, type TickerListing } from "../TickerDataProvider";
 import { openNodePointCache, type NodePointCache } from "./nodeSqliteCache";
 
@@ -83,22 +83,184 @@ describe("SqliteTickerCache (point metrics)", () => {
 		expect(res.entries).toEqual([]);
 	});
 
-	it("ignores ranged entries on put and misses on a ranged get", async () => {
+	it("misses on a ranged get with nothing stored", async () => {
 		opened = await openNodePointCache();
-		const put = await opened.cache.put([{
-			key: priceRangeKey(
-				"VOO",
-				"price",
-				"2022-07-09",
-				"2022-07-12",
-				"daily",
-			),
-			value: [1, 2, 3],
-		}]);
+		const res = await opened.cache.get(
+			priceRangeKey("VOO", "price", undefined, undefined, Granularity.Daily),
+		);
+		expect(res.status).toBe(CacheResponseStatus.MISS);
+		expect(res.entries).toEqual([]);
+	});
+
+	it("errors on an abbreviated range key (no granularity) rather than defaulting", async () => {
+		opened = await openNodePointCache();
+		const res = await opened.cache.get(priceRangeKey("VOO", "price"));
+		expect(res.status).toBe(CacheResponseStatus.ERROR);
+		expect(res.error).toMatch(/granularity/i);
+	});
+
+	it("errors on an unknown granularity rather than a raw SQL failure", async () => {
+		opened = await openNodePointCache();
+		// parseRangeKey only casts the granularity segment, so a bogus one reaches
+		// the cache; it should be rejected cleanly, not build `range_bar_hourly`.
+		const res = await opened.cache.get(
+			priceRangeKey("VOO", "price", undefined, undefined, "hourly" as never),
+		);
+		expect(res.status).toBe(CacheResponseStatus.ERROR);
+		expect(res.error).toMatch(/granularity/i);
+	});
+
+	it("fans out a written series and reads the whole thing back windowless", async () => {
+		opened = await openNodePointCache();
+		const bars: PriceBar[] = [
+			{ date: "2022-07-11", open: 380, high: 385, low: 379, close: 384, adjClose: 383, volume: 1000 },
+			{ date: "2022-07-08", close: 375 }, // only the guaranteed fields
+			{ date: "2022-07-12", close: 381 },
+		];
+		// Providers hand the whole history back under the bare windowless key.
+		const put = await opened.cache.put([
+			{ key: priceRangeKey("VOO", "price", undefined, undefined, Granularity.Daily), value: bars },
+		]);
 		expect(put.error).toBeUndefined();
 
-		const res = await opened.cache.get(priceRangeKey("VOO", "price"));
+		const res = await opened.cache.get(
+			priceRangeKey("VOO", "price", undefined, undefined, Granularity.Daily),
+		);
+		expect(res.status).toBe(CacheResponseStatus.HIT);
+		expect(res.entries).toHaveLength(1);
+		const got = res.entries[0].value as PriceBar[];
+		// Returned newest-last (ORDER BY date), not in insertion order.
+		expect(got.map((b) => b.date)).toEqual(["2022-07-08", "2022-07-11", "2022-07-12"]);
+		// A full bar round-trips byte-identical...
+		expect(got[1]).toEqual(bars[0]);
+		// ...and a sparse one keeps its absent fields omitted, not null.
+		expect(got[0]).toEqual({ date: "2022-07-08", close: 375 });
+	});
+
+	it("serves a sub-window from a stored series", async () => {
+		opened = await openNodePointCache();
+		const bars: PriceBar[] = [
+			{ date: "2022-07-08", close: 1 },
+			{ date: "2022-07-09", close: 2 },
+			{ date: "2022-07-11", close: 3 },
+			{ date: "2022-07-12", close: 4 },
+			{ date: "2022-07-13", close: 5 },
+		];
+		await opened.cache.put([
+			{ key: priceRangeKey("VOO", "price", undefined, undefined, Granularity.Daily), value: bars },
+		]);
+
+		const res = await opened.cache.get(
+			priceRangeKey("VOO", "price", "2022-07-09", "2022-07-12", Granularity.Daily),
+		);
+		expect(res.status).toBe(CacheResponseStatus.HIT);
+		// Inclusive bounds; the requested key is echoed back.
+		expect(res.entries[0].key).toBe(
+			priceRangeKey("VOO", "price", "2022-07-09", "2022-07-12", Granularity.Daily),
+		);
+		const got = res.entries[0].value as PriceBar[];
+		expect(got.map((b) => b.close)).toEqual([2, 3, 4]);
+	});
+
+	it("misses when the requested window has no bars", async () => {
+		opened = await openNodePointCache();
+		await opened.cache.put([{
+			key: priceRangeKey("VOO", "price", undefined, undefined, Granularity.Daily),
+			value: [{ date: "2022-07-08", close: 1 }] as PriceBar[],
+		}]);
+
+		const res = await opened.cache.get(
+			priceRangeKey("VOO", "price", "2023-01-01", "2023-01-31", Granularity.Daily),
+		);
 		expect(res.status).toBe(CacheResponseStatus.MISS);
+		expect(res.entries).toEqual([]);
+	});
+
+	it("upserts a bar on a re-put of the same date", async () => {
+		opened = await openNodePointCache();
+		const key = priceRangeKey("VOO", "price", undefined, undefined, Granularity.Daily);
+		await opened.cache.put([{ key, value: [{ date: "2022-07-08", close: 1 }] as PriceBar[] }]);
+		await opened.cache.put([{ key, value: [{ date: "2022-07-08", close: 99 }] as PriceBar[] }]);
+
+		const res = await opened.cache.get(
+			priceRangeKey("VOO", "price", undefined, undefined, Granularity.Daily),
+		);
+		const got = res.entries[0].value as PriceBar[];
+		expect(got).toEqual([{ date: "2022-07-08", close: 99 }]);
+	});
+
+	it("keeps granularities in separate tables", async () => {
+		opened = await openNodePointCache();
+		await opened.cache.put([
+			{ key: priceRangeKey("VOO", "price", undefined, undefined, Granularity.Daily), value: [{ date: "2022-07-08", close: 1 }] as PriceBar[] },
+			{ key: priceRangeKey("VOO", "price", undefined, undefined, Granularity.Weekly), value: [{ date: "2022-07-08", close: 7 }] as PriceBar[] },
+		]);
+
+		const daily = await opened.cache.get(priceRangeKey("VOO", "price", undefined, undefined, Granularity.Daily));
+		const weekly = await opened.cache.get(priceRangeKey("VOO", "price", undefined, undefined, Granularity.Weekly));
+		expect((daily.entries[0].value as PriceBar[])[0].close).toBe(1);
+		expect((weekly.entries[0].value as PriceBar[])[0].close).toBe(7);
+	});
+
+	it("deletes a series and reports the row count", async () => {
+		opened = await openNodePointCache();
+		const key = priceRangeKey("VOO", "price", undefined, undefined, Granularity.Daily);
+		await opened.cache.put([{
+			key,
+			value: [
+				{ date: "2022-07-08", close: 1 },
+				{ date: "2022-07-09", close: 2 },
+			] as PriceBar[],
+		}]);
+
+		const del = await opened.cache.delete(
+			priceRangeKey("VOO", "price", undefined, undefined, Granularity.Daily),
+		);
+		expect(del.deleted).toBe(2);
+		const res = await opened.cache.get(
+			priceRangeKey("VOO", "price", undefined, undefined, Granularity.Daily),
+		);
+		expect(res.status).toBe(CacheResponseStatus.MISS);
+	});
+
+	it("honors an abbreviated delete, fanning across every granularity it covers", async () => {
+		opened = await openNodePointCache();
+		await opened.cache.put([
+			{ key: priceRangeKey("VOO", "price", undefined, undefined, Granularity.Daily), value: [{ date: "2022-07-08", close: 1 }, { date: "2022-07-09", close: 2 }] as PriceBar[] },
+			{ key: priceRangeKey("VOO", "price", undefined, undefined, Granularity.Weekly), value: [{ date: "2022-07-08", close: 7 }] as PriceBar[] },
+			{ key: priceRangeKey("VOO", "price", undefined, undefined, Granularity.Monthly), value: [{ date: "2022-07-01", close: 30 }] as PriceBar[] },
+		]);
+
+		// No granularity segment: deletes everything the key covers, all 3 tables.
+		const del = await opened.cache.delete(priceRangeKey("VOO", "price"));
+		expect(del.deleted).toBe(4);
+
+		for (const g of [
+			Granularity.Daily,
+			Granularity.Weekly,
+			Granularity.Monthly,
+		] as const) {
+			const res = await opened.cache.get(
+				priceRangeKey("VOO", "price", undefined, undefined, g),
+			);
+			expect(res.status).toBe(CacheResponseStatus.MISS);
+		}
+	});
+
+	it("scopes an abbreviated delete to the ticker/metric window, leaving neighbours", async () => {
+		opened = await openNodePointCache();
+		await opened.cache.put([
+			{ key: priceRangeKey("VOO", "price", undefined, undefined, Granularity.Daily), value: [{ date: "2022-07-08", close: 1 }] as PriceBar[] },
+			{ key: priceRangeKey("SPY", "price", undefined, undefined, Granularity.Daily), value: [{ date: "2022-07-08", close: 2 }] as PriceBar[] },
+		]);
+
+		await opened.cache.delete(priceRangeKey("VOO", "price"));
+
+		// SPY is untouched by a VOO delete.
+		const spy = await opened.cache.get(
+			priceRangeKey("SPY", "price", undefined, undefined, Granularity.Daily),
+		);
+		expect(spy.status).toBe(CacheResponseStatus.HIT);
 	});
 
 	it("misses on the tickers query with nothing stored", async () => {

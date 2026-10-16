@@ -5,7 +5,7 @@ import { ETF } from "../TickerResolver/metrics";
 import { TickerType } from "../TickerResolver/TickerDataProvider";
 import { Position } from "./Position";
 import { ResolverGateway } from "./ResolverGateway";
-import { StockTickerObj } from "./StockTickerObj";
+import { ETFStockTickerObj } from "./StockTickerObj";
 import type { Pageable, PagedTable } from "../pager";
 
 // TODO: implement later.
@@ -23,7 +23,7 @@ function positionsToMap(positions: Position[]): Map<string, Position> {
 	}, new Map<string, Position>());
 }
 
-export class Portfolio extends StockTickerObj implements Pageable {
+export class Portfolio extends ETFStockTickerObj implements Pageable {
 
 	private positions: Position[] = [];
 
@@ -67,21 +67,13 @@ export class Portfolio extends StockTickerObj implements Pageable {
 
 		let updates = positions.filter(position => existing.has(position.symbol));
 		let additions = positions.filter(position => !existing.has(position.symbol)).map(position => {
-			return {
-				symbol: position.symbol,
-				name: position.name,
-				weight: position.weight.scaleBy(scale)
-			}
+			return new Position(position.symbol, position.weight.scaleBy(scale), position.name);
 		});
 		let unaffected = this.positions.filter(position => !incoming.has(position.symbol));
 
 		updates = updates.map(position => {
 			let current = existing.get(position.symbol)!;
-			return {
-				symbol: position.symbol,
-				name: position.name,
-				weight: Percentage.add(current.weight, position.weight.scaleBy(scale))
-			}
+			return new Position(position.symbol, Percentage.add(current.weight, position.weight.scaleBy(scale)), position.name);
 		})
 
 		this.positions = unaffected.concat(additions).concat(updates)
@@ -131,6 +123,26 @@ export class Portfolio extends StockTickerObj implements Pageable {
 		return [header, ...rows].join("\n");
 	}
 
+	// Rescale every position so the basket's weights sum to 100%, preserving each
+	// position's share of the whole. A portfolio built by adding funds at partial
+	// allocations rarely sums to 100% on its own; this makes it a proper basket.
+	normalize() {
+		let total = this.positions.reduce(
+			(sum, position) => sum + position.weight.getValue(),
+			0
+		);
+
+		if (Percentage.isNegligible(total / 100.0)) {
+			// Portfoli already normalized.
+			return;
+		}
+
+		let factor = new Percentage(100.0 / total * 100.0);
+		this.positions = this.positions.map(position =>
+			new Position(position.symbol, position.weight.scaleBy(factor), position.name)
+		);
+	}
+
 	removeHoldings(positions: Position[], scale: Percentage | PercentageConstants) {
 		let incoming = positionsToMap(positions);
 		let existing = positionsToMap(this.positions);
@@ -157,11 +169,7 @@ export class Portfolio extends StockTickerObj implements Pageable {
 			if (weight.getValue() < 0)
 				throw "Subtraction is making result percentage negative"
 
-			return {
-				symbol: position.symbol,
-				name: position.name,
-				weight
-			};
+			return new Position(position.symbol, weight, position.name);
 		})
 
 		updates = updates.filter(position => !position.weight.isNegligible())

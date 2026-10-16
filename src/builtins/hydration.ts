@@ -19,11 +19,7 @@ import { Position } from "./Position";
 // reason this crossing lives in exactly one place: get it wrong and every weight
 // is off by 100x.
 export function toPosition(raw: Holding): Position {
-	return {
-		symbol: raw.symbol,
-		name: raw.name,
-		weight: new Percentage(raw.weight * 100),
-	};
+	return new Position(raw.symbol, new Percentage(raw.weight * 100), raw.name);
 }
 
 // Raw fact in (resolver-layer, effectively `any` — see FactValue), interpreter

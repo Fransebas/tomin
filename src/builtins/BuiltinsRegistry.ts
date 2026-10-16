@@ -1,12 +1,13 @@
 import { Enviroment } from "../Enviroment";
 import { TickerResolver } from "../TickerResolver/TickerResolver";
 import { BuiltinCallable } from "./BuiltinCallable";
-import { addf, add_innerf, subtractf, subtract_innerf } from "./portfolioFunctions";
+import { addf, add_innerf, subtractf, subtract_innerf, normalizef } from "./portfolioFunctions";
 import { Portfolio } from "./Portfolio";
 import { print } from "./print";
 import { ResolverGateway } from "./ResolverGateway";
-import { StockTickerObj } from "./StockTickerObj";
+import { ETFStockTickerObj, StockTickerObj } from "./StockTickerObj";
 import { PercentageConstants } from "../models/Percentage";
+import { TickerType } from "../TickerResolver/TickerDataProvider";
 
 export { BuiltinCallable } from "./BuiltinCallable";
 
@@ -40,6 +41,7 @@ export class BuiltinsRegistry {
 		this.defineCallable(environment, add_innerf);
 		this.defineCallable(environment, subtractf);
 		this.defineCallable(environment, subtract_innerf);
+		this.defineCallable(environment, normalizef);
 
 		// The composition root: the one place the raw resolver is wrapped in the
 		// interpreter-side gateway. Every ticker object talks to the gateway, not
@@ -48,8 +50,12 @@ export class BuiltinsRegistry {
 
 		let listing = await gateway.getUniverse();
 		for (let ticker of listing) {
-			let tickerObj = new StockTickerObj(gateway, ticker);
-
+			let tickerObj : StockTickerObj;
+			if (ticker.type == TickerType.Etf) {
+				tickerObj = new ETFStockTickerObj(gateway, ticker);
+			} else {
+				tickerObj = new StockTickerObj(gateway, ticker);
+			}
 			environment.define(ticker.symbol, tickerObj);
 		}
 	}

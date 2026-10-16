@@ -18,6 +18,12 @@ import {
 } from "./TickerResolver/models.js";
 import type { TickerListing } from "./TickerResolver/TickerDataProvider.js";
 import { createProvider } from "./TickerResolver/providers/index.js";
+import { openNodePointCache } from "./TickerResolver/sqlite/nodeSqliteCache.js";
+import {
+	seedTestTickers,
+	TEST_ETF_SYMBOLS,
+	TEST_STOCK_SYMBOLS,
+} from "./TickerResolver/testFixtures.js";
 import Interpreter from "./Interpreter.js";
 import TickerDataCollector from "./TickerDataCollector.js";
 import { isPageable, scrollTable } from "./pager.js";
@@ -331,6 +337,28 @@ async function cmdCollect(file: string, opts: CollectOptions): Promise<void> {
 	close();
 }
 
+// Write the synthetic TEST_STOCK_*/TEST_ETF_* fixtures straight into the SQLite
+// cache so tests and manual runs have a deterministic universe with no provider.
+// Goes to the cache tier directly (no resolver/provider), then flushes the image
+// back to disk. Re-runnable: point facts upsert and the universe unions on
+// conflict, so re-seeding just refreshes the same rows.
+async function cmdSeed(opts: { cache: string }): Promise<void> {
+	const { cache, flush, close } = await openNodePointCache(opts.cache);
+	try {
+		await seedTestTickers(cache);
+		flush();
+		const stocks = TEST_STOCK_SYMBOLS.length;
+		const etfs = TEST_ETF_SYMBOLS.length;
+		console.log(
+			`seeded ${stocks} test stocks + ${etfs} test ETFs into ${opts.cache}`,
+		);
+		console.log(`  stocks: ${TEST_STOCK_SYMBOLS.join(", ")}`);
+		console.log(`  etfs:   ${TEST_ETF_SYMBOLS.join(", ")}`);
+	} finally {
+		close();
+	}
+}
+
 // ---- output helpers ----
 
 function printValue(
@@ -524,8 +552,8 @@ program.name("etfMaker").description("etfMaker dev CLI").showHelpAfterError();
 // drift between commands; only wording (and the cache-tier source default)
 // varies per command, and that comes in as an argument.
 const sourceOption = (
-	description = "Data provider to use: fmp | alphavantage",
-	defaultSource = "alphavantage",
+	description = "Data provider to use: fmp | alphavantage | local | combined:<recent> (e.g. combined:alphavantage stitches the local history DB onto a fresh network tail)",
+	defaultSource = "combined:alphavantage",
 ) => new Option("--source <name>", description).default(defaultSource);
 
 const cacheOption = (description = "SQLite cache file for the resolver") =>
@@ -685,6 +713,24 @@ no-ops, matching the cache's read side.
 Examples:
   npm run cli -- delete VOO.revenue.2026Q3
   npm run cli -- rm VOO.all.2026Q3 --cache cache.sqlite`,
+	);
+
+program
+	.command("seed")
+	.description("Seed synthetic test tickers into the SQLite cache")
+	.addOption(cacheOption("SQLite cache file to seed"))
+	.action(cmdSeed)
+	.addHelpText(
+		"after",
+		`
+Writes a self-contained mini universe — TEST_STOCK_A…K and TEST_ETF_A/B — into
+the cache with no provider call, so tests and manual runs have deterministic
+data. Stock fundamentals land under the current settled quarter (the period a
+bare metric key resolves to); ETF facts under LATEST. Re-runnable.
+
+Examples:
+  npm run cli -- seed
+  npm run cli -- seed --cache cache.sqlite`,
 	);
 
 // `-f`/`--fetch` stays a top-level shorthand for the fetch command.

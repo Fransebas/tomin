@@ -13,6 +13,10 @@ export class Enviroment {
 		});
 	}
 
+	has(name: string): boolean {
+		return this.values.has(name);
+	}
+
 	get(name: string): Value {
 		if (!this.values.has(name)) {
 			throw new Error(`Variable ${name} doesn't exist`);

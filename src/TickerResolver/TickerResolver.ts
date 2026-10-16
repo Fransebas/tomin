@@ -1,7 +1,7 @@
 // ---- Branded key types ----
 // Two distinct brands: a point key and a range key. Both go through `get`.
 
-import { PointTickerMetricKey, RangedTickerMetricKey, AllTickerMetricKey, isRangedKey, isTickersQuery, ResolvedFacts, TickerMap, addPointFact, isPointKey, TickersQuery, WriteEntry, parsePointKey, fundamentalsKey, latestSettledQuarter, LATEST_PERIOD } from "./models";
+import { PointTickerMetricKey, RangedTickerMetricKey, AllTickerMetricKey, isRangedKey, isTickersQuery, ResolvedFacts, TickerMap, addPointFact, isPointKey, TickersQuery, WriteEntry, parsePointKey, fundamentalsKey, latestSettledQuarter, LATEST_PERIOD, parseRangeKey, Granularity, isoDateFromMillis, priceRangeKey, PriceBar } from "./models";
 import { isEtfMetric } from "./metrics";
 import { CacheResponseStatus, CacheResponse, TickerCache } from "./TickerCache";
 import { TickerDataProvider, TickerListing } from "./TickerDataProvider";
@@ -12,14 +12,23 @@ import { TickerDataProvider, TickerListing } from "./TickerDataProvider";
 // `today` is injectable for tests; callers use the real clock.
 export function resolveKeyDefaults(
 	key: AllTickerMetricKey,
-	today?: Date,
+	today: Date = new Date(),
 ): AllTickerMetricKey {
 	// A tickers query is already canonical, and it would fail point-key parsing
 	// (lowercase prefix), so it must be recognized before the point branch.
 	if (isTickersQuery(key)) return key;
 	if (isRangedKey(key)) {
-		// TODO: fill granularity and range-bound defaults
-		return key;
+		let { ticker, metric, granularity, from, to } = parseRangeKey(key);
+		if (granularity == null) {
+			granularity = Granularity.Daily
+		}
+		if (to == null) {
+			to = isoDateFromMillis(today.getTime());
+		}
+		if (from == null) {
+			from = isoDateFromMillis(new Date(today).setFullYear(today.getFullYear() - 10));
+		}
+		return priceRangeKey(ticker, metric, from, to, granularity);
 	}
 	const { ticker, metric, period } = parsePointKey(key);
 	// An ETF fact (holdings, sectors, ...) has no history upstream: the issuer
@@ -52,7 +61,7 @@ export function toResolverResponse(
 	key: AllTickerMetricKey,
 	response: CacheResponse | WriteEntry[],
 	resolvedQueries: Record<string, AllTickerMetricKey>
-): PointQueryResponse | TickerQueryResponse {
+): PointQueryResponse | TickerQueryResponse | RangeQueryResponse {
 	// The cache wraps its entries in a hit/miss envelope; the provider returns them
 	// bare. Unwrap to the shared WriteEntry[], then multiplex on the key kind — each
 	// branch only routes; the per-kind mapper below does the actual reshaping.
@@ -61,18 +70,19 @@ export function toResolverResponse(
 	switch (keyKind(key)) {
 		case "universe":
 			return {
-				resolved : resolvedQueries,
-				listing : toListings(entries),
+				resolved: resolvedQueries,
+				listing: toListings(entries),
 			}
 		case "point":
 			return {
-				resolved : resolvedQueries,
+				resolved: resolvedQueries,
 				...toFacts(entries)
 			};
 		case "range":
-			// Ranged reads share `get`'s flow, but the response mapping isn't done
-			// yet — range caching is still deferred.
-			throw new Error(`Ranged reads are not yet implemented: ${key}`);
+			return {
+				resolved: resolvedQueries,
+				series : toRange(entries),
+			};
 	}
 }
 
@@ -105,19 +115,25 @@ function toFacts(entries: WriteEntry[]): ResolvedFacts {
 	return { data };
 }
 
+function toRange(entries: WriteEntry[]): PriceBar[] {
+	return (entries[0]?.value ?? []) as PriceBar[];
+}
+
 export type ResolverResponse = {
 	// requested key -> canonical key, like the CNAME echo in a DNS answer.
-    // Identity for keys that were already canonical.
-    resolved: Record<string, AllTickerMetricKey>;
+	// Identity for keys that were already canonical.
+	resolved: Record<string, AllTickerMetricKey>;
 }
 
 export type PointQueryResponse = ResolverResponse & ResolvedFacts;
 
 export type TickerQueryResponse = ResolverResponse & {
-	listing : TickerListing[]
+	listing: TickerListing[]
 };
 
-export type RangeQueryResponse = ResolverResponse & any;
+export type RangeQueryResponse = ResolverResponse & {
+	series: PriceBar[]
+};
 
 export class TickerResolverImp implements TickerResolver {
 	constructor(
@@ -130,10 +146,19 @@ export class TickerResolverImp implements TickerResolver {
 	get(key: RangedTickerMetricKey): Promise<RangeQueryResponse>;
 	async get(
 		key: AllTickerMetricKey,
-	): Promise<PointQueryResponse | TickerQueryResponse> {
+	): Promise<PointQueryResponse | TickerQueryResponse | RangeQueryResponse> {
 		let resolvedQueries: Record<string, AllTickerMetricKey> = {};
 		let resolvedKey = resolveKeyDefaults(key);
 		resolvedQueries[key] = resolvedKey;
+
+		if (keyKind(key) === "range") {
+			// TODO: for now we will always fetch the range from the provider.
+			// We need to hanlde gaps in the cache and fetch only the missing data from the provider.
+			let entries = await this.provider.fetch(resolvedKey);
+			await this.cache.put(entries);
+			return toResolverResponse(resolvedKey, entries, resolvedQueries);
+		}
+
 		let cacheResponse = await this.cache.get(resolvedKey);
 		if (cacheResponse.status === CacheResponseStatus.HIT) {
 			return toResolverResponse(resolvedKey, cacheResponse, resolvedQueries);

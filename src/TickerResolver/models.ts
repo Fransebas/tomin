@@ -11,7 +11,12 @@ export type RangedTickerMetricKey = string & {
 };
 // ---- Types for the closed-set segments ----
 
-export type Granularity = "daily" | "weekly" | "monthly";
+export enum Granularity {
+	Daily = "daily",
+	Weekly = "weekly",
+	Monthly = "monthly",
+}
+
 // A period is the reporting window a fundamentals fact covers — the optional
 // last segment of a point key. The readme documents three forms; these template
 // literals name their shapes so the set is visible at the type level:
@@ -54,6 +59,12 @@ function assertPeriod(p: string): asserts p is Period {
 function assertISODate(d: string): void {
 	// structural check only; real calendar validity is a later concern
 	if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) throw new Error(`Bad date: ${d}`);
+}
+// A Unix timestamp in milliseconds -> the YYYY-MM-DD ISO date this codebase uses
+// for range-key bounds (the form assertISODate accepts). UTC so the answer
+// doesn't shift with the host timezone.
+export function isoDateFromMillis(millis: number): string {
+	return new Date(millis).toISOString().slice(0, 10);
 }
 // ---- Default period: the settled-quarter window ----
 // A quarter counts as "settled" once its end is at least this many days in the
@@ -190,6 +201,19 @@ export function priceRangeKey(
 	if (from !== undefined && to !== undefined) key += `.${from}.to.${to}`;
 	return key as RangedTickerMetricKey;
 }
+
+// One bar in a price series — the normalized value both providers write under a
+// `price` range key. `close` is the raw close; `adjClose` is present only when
+// the source supplies an adjusted close.
+export type PriceBar = {
+	date: string;
+	open?: number;
+	high?: number;
+	low?: number;
+	close: number;
+	adjClose?: number;
+	volume?: number;
+};
 
 export type AllTickerMetricKey = PointTickerMetricKey | RangedTickerMetricKey | TickersQuery;
 // ---- Key kind guards ----
