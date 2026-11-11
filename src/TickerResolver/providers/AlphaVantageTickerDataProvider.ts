@@ -11,9 +11,11 @@ import {
 	LATEST_PERIOD,
 	TICKERS_QUERY,
 	TickersQuery,
+	AllTickerMetricKey,
 	PointEntry,
 	RangeEntry,
 	TickersEntry,
+	WriteEntry,
 	Granularity,
 } from "../models";
 import {
@@ -362,6 +364,13 @@ export class AlphaVantageTickerDataProvider implements TickerDataProvider {
 			return this.fetchRange(key);
 		}
 		return this.fetchPoint(key);
+	}
+
+	// Not yet implemented: Alpha Vantage has no multi-symbol bars endpoint, so a
+	// batch would just be N single fetches with no win. Throws until there's a
+	// reason to add it.
+	fetchBatch(_keys: AllTickerMetricKey[]): Promise<WriteEntry[]> {
+		throw new Error("AlphaVantageTickerDataProvider does not implement fetchBatch yet");
 	}
 
 	// ---- point (fundamentals) path ----

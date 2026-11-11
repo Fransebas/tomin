@@ -1,17 +1,9 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import sqlite3InitModule from "@sqlite.org/sqlite-wasm";
 import type { Sqlite3Static } from "@sqlite.org/sqlite-wasm";
-import { SqliteTickerCache } from "./SqliteTickerCache";
-
-// A Node-opened cache plus the two lifecycle hooks Node needs. sqlite-wasm has
-// no filesystem VFS under Node — the DB lives in WASM memory — so durability is
-// explicit: `flush()` writes the current image to disk, `close()` releases it.
-export type NodePointCache = {
-	cache: SqliteTickerCache;
-	// Persist the current DB image to `path`. No-op when opened without a path.
-	flush: () => void;
-	close: () => void;
-};
+import { Oo1SqlDatabase } from "./Oo1SqlDatabase";
+import { SqliteTickerCache } from "../SqliteTickerCache";
+import type { CacheHandle } from "./CacheHandle";
 
 // The WASM module is expensive to init and safe to share, so do it once.
 let sqlite3Promise: Promise<Sqlite3Static> | undefined;
@@ -24,7 +16,7 @@ function getSqlite3(): Promise<Sqlite3Static> {
 // write changes back. Omit `path` for a throwaway in-memory cache (tests).
 export async function openNodePointCache(
 	path?: string,
-): Promise<NodePointCache> {
+): Promise<CacheHandle> {
 	const sqlite3 = await getSqlite3();
 	const { capi, wasm } = sqlite3;
 	const db = new sqlite3.oo1.DB(":memory:");
@@ -50,7 +42,7 @@ export async function openNodePointCache(
 		);
 	}
 
-	const cache = SqliteTickerCache.create(db);
+	const cache = SqliteTickerCache.create(new Oo1SqlDatabase(db));
 
 	const flush = () => {
 		if (path === undefined) return;

@@ -5,10 +5,11 @@ import { join } from "node:path";
 import { CacheResponseStatus } from "../TickerCache";
 import { fundamentalsKey, Granularity, priceRangeKey, PriceBar, TICKERS_QUERY } from "../models";
 import { ProviderSource, TickerType, type TickerListing } from "../TickerDataProvider";
-import { openNodePointCache, type NodePointCache } from "./nodeSqliteCache";
+import { openNodePointCache } from "./engines/nodeSqliteCache";
+import type { CacheHandle } from "./engines/CacheHandle";
 
 describe("SqliteTickerCache (point metrics)", () => {
-	let opened: NodePointCache | undefined;
+	let opened: CacheHandle | undefined;
 
 	afterEach(() => {
 		opened?.close();

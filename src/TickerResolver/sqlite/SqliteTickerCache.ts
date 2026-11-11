@@ -1,4 +1,4 @@
-import type { Database } from "@sqlite.org/sqlite-wasm";
+import type { SqlDatabase } from "./engines/SqlDatabase";
 import {
 	AllTickerMetricKey,
 	Granularity,
@@ -38,25 +38,27 @@ import {
 // while `name`/`exchange` are best-effort and may be NULL. We always
 // read the whole table at once — the row-per-symbol shape is for cross-provider
 // source merging on write (ON CONFLICT), not for per-symbol reads.
-const SCHEMA = `
-CREATE TABLE IF NOT EXISTS point_metric (
+// One statement per entry: SqlDatabase.exec runs a single statement (some
+// engines only prepare the first of a multi-statement string), so the schema is
+// applied one CREATE at a time in `create()`.
+const SCHEMA = [
+	`CREATE TABLE IF NOT EXISTS point_metric (
   ticker     TEXT    NOT NULL,
   metric     TEXT    NOT NULL,
   period     TEXT    NOT NULL,
   value      TEXT    NOT NULL,
   fetched_at INTEGER NOT NULL,
   PRIMARY KEY (ticker, metric, period)
-) WITHOUT ROWID;
-
-CREATE TABLE IF NOT EXISTS ticker_listing (
+) WITHOUT ROWID;`,
+	`CREATE TABLE IF NOT EXISTS ticker_listing (
   symbol     TEXT    NOT NULL PRIMARY KEY,
   source     TEXT    NOT NULL,
   name       TEXT,
   exchange   TEXT,
   type       TEXT    NOT NULL,
   fetched_at INTEGER NOT NULL
-) WITHOUT ROWID;
-`;
+) WITHOUT ROWID;`,
+];
 
 // The `all` metric is not a stored fact but a wildcard: `AAPL.all.2026Q1` asks
 // for every metric held for that ticker in that period, returned as a
@@ -99,8 +101,7 @@ function rangeTable(granularity: Granularity): string {
 }
 
 const RANGE_SCHEMA = GRANULARITIES.map(
-	(g) => `
-CREATE TABLE IF NOT EXISTS ${rangeTable(g)} (
+	(g) => `CREATE TABLE IF NOT EXISTS ${rangeTable(g)} (
   ticker      TEXT    NOT NULL,
   metric      TEXT    NOT NULL,
   date        TEXT    NOT NULL,
@@ -112,9 +113,8 @@ CREATE TABLE IF NOT EXISTS ${rangeTable(g)} (
   volume      REAL,
   fetched_at  INTEGER NOT NULL,
   PRIMARY KEY (ticker, metric, date)
-) WITHOUT ROWID;
-`,
-).join("\n");
+) WITHOUT ROWID;`,
+);
 
 // One range_bar row -> the canonical PriceBar. `date`/`close` are NOT NULL; every
 // other column is re-omitted (not set to null) when NULL, so a bar round-trips to
@@ -138,12 +138,11 @@ function rowToPriceBar(r: Record<string, unknown>): PriceBar {
 // browser, an in-memory connection seeded from a file in Node — is the caller's
 // job (see the `open*` factories). That keeps this one file valid in both.
 export class SqliteTickerCache implements TickerCache {
-	private constructor(private readonly db: Database) { }
+	private constructor(private readonly db: SqlDatabase) { }
 
 	// Creates the schema (idempotent) and returns the cache.
-	static create(db: Database): SqliteTickerCache {
-		db.exec(SCHEMA);
-		db.exec(RANGE_SCHEMA);
+	static create(db: SqlDatabase): SqliteTickerCache {
+		for (const statement of [...SCHEMA, ...RANGE_SCHEMA]) db.exec(statement);
 		return new SqliteTickerCache(db);
 	}
 
@@ -224,7 +223,7 @@ export class SqliteTickerCache implements TickerCache {
 				// can treat every entry exactly like a plain point HIT. An empty result
 				// is a MISS with no entries — the caller can't tell "no metrics cached"
 				// from "wrong period" any other way.
-				const rows = this.db.selectObjects(
+				const rows = this.db.all(
 					"SELECT metric, value FROM point_metric WHERE ticker=$t AND period=$p",
 					{ $t: ticker, $p: period },
 				);
@@ -240,7 +239,7 @@ export class SqliteTickerCache implements TickerCache {
 					})),
 				};
 			}
-			const row = this.db.selectObject(
+			const row = this.db.get(
 				"SELECT value FROM point_metric WHERE ticker=$t AND metric=$m AND period=$p",
 				{ $t: ticker, $m: metric, $p: period },
 			);
@@ -323,13 +322,11 @@ export class SqliteTickerCache implements TickerCache {
          ON CONFLICT(ticker, metric, period)
          DO UPDATE SET value = excluded.value, fetched_at = excluded.fetched_at`,
 				{
-					bind: {
-						$t: ticker,
-						$m: metric,
-						$p: period,
-						$v: JSON.stringify(entry.value),
-						$ts: Date.now(),
-					},
+					$t: ticker,
+					$m: metric,
+					$p: period,
+					$v: JSON.stringify(entry.value),
+					$ts: Date.now(),
 				},
 			);
 			return undefined;
@@ -379,7 +376,7 @@ export class SqliteTickerCache implements TickerCache {
 				}
 				let deleted = 0;
 				for (const table of tables) {
-					this.db.exec(`DELETE FROM ${table} WHERE ${where}`, { bind });
+					this.db.exec(`DELETE FROM ${table} WHERE ${where}`, bind);
 					deleted += this.db.changes();
 				}
 				return { deleted };
@@ -398,12 +395,13 @@ export class SqliteTickerCache implements TickerCache {
 				// Wildcard delete: drop every metric stored for this ticker+period,
 				// the write-side counterpart of the `all` wildcard read.
 				this.db.exec("DELETE FROM point_metric WHERE ticker=$t AND period=$p", {
-					bind: { $t: ticker, $p: period },
+					$t: ticker,
+					$p: period,
 				});
 			} else {
 				this.db.exec(
 					"DELETE FROM point_metric WHERE ticker=$t AND metric=$m AND period=$p",
-					{ bind: { $t: ticker, $m: metric, $p: period } },
+					{ $t: ticker, $m: metric, $p: period },
 				);
 			}
 			return { deleted: this.db.changes() };
@@ -436,7 +434,7 @@ export class SqliteTickerCache implements TickerCache {
 			bind.$to = to;
 		}
 		sql += " ORDER BY date";
-		return this.db.selectObjects(sql, bind).map(rowToPriceBar);
+		return this.db.all(sql, bind).map(rowToPriceBar);
 	}
 
 	// Upserts a fanned-out series, one row per bar, in a single transaction over a
@@ -475,20 +473,18 @@ export class SqliteTickerCache implements TickerCache {
 					) {
 						continue;
 					}
-					stmt
-						.bind({
-							$t: ticker,
-							$m: metric,
-							$d: bar.date,
-							$o: bar.open ?? null,
-							$h: bar.high ?? null,
-							$l: bar.low ?? null,
-							$c: bar.close,
-							$a: bar.adjClose ?? null,
-							$v: bar.volume ?? null,
-							$ts: ts,
-						})
-						.stepReset();
+					stmt.run({
+						$t: ticker,
+						$m: metric,
+						$d: bar.date,
+						$o: bar.open ?? null,
+						$h: bar.high ?? null,
+						$l: bar.low ?? null,
+						$c: bar.close,
+						$a: bar.adjClose ?? null,
+						$v: bar.volume ?? null,
+						$ts: ts,
+					});
 				}
 			});
 		} finally {
@@ -506,10 +502,10 @@ export class SqliteTickerCache implements TickerCache {
 	private readTickerListings(filter?: TickerType): TickerListing[] {
 		const rows =
 			filter === undefined
-				? this.db.selectObjects(
+				? this.db.all(
 					"SELECT symbol, source, name, exchange, type FROM ticker_listing",
 				)
-				: this.db.selectObjects(
+				: this.db.all(
 					"SELECT symbol, source, name, exchange, type FROM ticker_listing WHERE type = $type",
 					{ $type: filter },
 				);
@@ -564,16 +560,14 @@ export class SqliteTickerCache implements TickerCache {
 			this.db.transaction(() => {
 				for (const l of listings) {
 					if (!SqliteTickerCache.VALID_SYMBOL.test(l.symbol)) continue;
-					stmt
-						.bind({
-							$sym: l.symbol,
-							$src: JSON.stringify(l.source),
-							$name: l.name ?? null,
-							$exch: l.exchange ?? null,
-							$type: l.type,
-							$ts: ts,
-						})
-						.stepReset();
+					stmt.run({
+						$sym: l.symbol,
+						$src: JSON.stringify(l.source),
+						$name: l.name ?? null,
+						$exch: l.exchange ?? null,
+						$type: l.type,
+						$ts: ts,
+					});
 				}
 			});
 		} finally {

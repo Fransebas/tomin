@@ -2,9 +2,11 @@ import {
 	PointTickerMetricKey,
 	RangedTickerMetricKey,
 	TickersQuery,
+	AllTickerMetricKey,
 	PointEntry,
 	RangeEntry,
 	TickersEntry,
+	WriteEntry,
 	TICKERS_QUERY,
 	Granularity,
 	PriceBar,
@@ -56,6 +58,11 @@ export class CombinedPriceTickerDataProvider implements TickerDataProvider {
 		private readonly history: TickerDataProvider,
 		// Short, fresh window (network feed).
 		private readonly recent: TickerDataProvider,
+		// Batch price source. The single-key feeds have no batch endpoint, and
+		// fanning a batch out to per-key network fetches would burn a free-tier
+		// quota — so batch reads go to a provider with a real batch endpoint
+		// (Alpaca).
+		private readonly batch: TickerDataProvider,
 		options: CombinedPriceProviderOptions = {},
 	) {
 		this.verbose = options.verbose ?? false;
@@ -75,6 +82,12 @@ export class CombinedPriceTickerDataProvider implements TickerDataProvider {
 		}
 		// Fundamentals have no local source; the network provider owns them.
 		return this.recent.fetch(key);
+	}
+
+	// Batch reads go straight to the batch source (Alpaca): it owns the only real
+	// batch endpoint, so there's nothing to stitch — delegate as-is.
+	fetchBatch(keys: AllTickerMetricKey[]): Promise<WriteEntry[]> {
+		return this.batch.fetchBatch(keys);
 	}
 
 	// ---- range (price) path ----

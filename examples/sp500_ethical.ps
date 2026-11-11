@@ -1,0 +1,38 @@
+// S&P 500, conscience edition.
+//
+// Start from the whole index (Vanguard's VOO tracks the S&P 500), then carve
+// out the companies we'd rather not own. `~ TICKER, ALL%` removes the entire
+// exposure to that name; the rest of the index keeps its relative weights.
+++ VOO, 100%
+
+// --- Surveillance & defense ---
+~ PLTR, ALL%   // Palantir — surveillance / data analytics
+~ LMT, ALL%    // Lockheed Martin
+~ RTX, ALL%    // RTX (Raytheon)
+~ NOC, ALL%    // Northrop Grumman
+~ GD, ALL%     // General Dynamics
+~ BA, ALL%     // Boeing
+
+// --- Tobacco ---
+~ PM, ALL%     // Philip Morris International
+~ MO, ALL%     // Altria
+
+// --- Fossil fuel majors ---
+// ~ XOM, ALL%    // ExxonMobil
+~ CVX, ALL%    // Chevron
+~ COP, ALL%    // ConocoPhillips
+~ EOG, ALL%    // EOG Resources
+~ SLB, ALL%    // Schlumberger
+~ PSX, ALL%    // Phillips 66
+~ MPC, ALL%    // Marathon Petroleum
+~ VLO, ALL%    // Valero Energy
+~ OXY, ALL%    // Occidental Petroleum
+~ WMB, ALL%    // Williams Companies
+~ KMI, ALL%    // Kinder Morgan
+
+// --- Gambling & alcohol ---
+~ WYNN, ALL%   // Wynn Resorts
+~ LVS, ALL%    // Las Vegas Sands
+~ MGM, ALL%    // MGM Resorts
+~ STZ, ALL%    // Constellation Brands
+~ BF_B, ALL%   // Brown-Forman (Jack Daniel's) — dotted ticker BF.B written as BF_B

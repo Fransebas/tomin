@@ -1,10 +1,12 @@
 // ---- Branded key types ----
 // Two distinct brands: a point key and a range key. Both go through `get`.
 
-import { PointTickerMetricKey, RangedTickerMetricKey, AllTickerMetricKey, isRangedKey, isTickersQuery, ResolvedFacts, TickerMap, addPointFact, isPointKey, TickersQuery, WriteEntry, parsePointKey, fundamentalsKey, latestSettledQuarter, LATEST_PERIOD, parseRangeKey, Granularity, isoDateFromMillis, priceRangeKey, PriceBar } from "./models";
+import { PointTickerMetricKey, RangedTickerMetricKey, AllTickerMetricKey, isRangedKey, isTickersQuery, ResolvedFacts, TickerMap, addPointFact, isPointKey, TickersQuery, WriteEntry, parsePointKey, fundamentalsKey, latestSettledQuarter, LATEST_PERIOD, parseRangeKey, Granularity, isoDateFromMillis, priceRangeKey, PriceBar, BatchEntry } from "./models";
 import { isEtfMetric } from "./metrics";
 import { CacheResponseStatus, CacheResponse, TickerCache } from "./TickerCache";
 import { TickerDataProvider, TickerListing } from "./TickerDataProvider";
+
+export type KeyKind = "universe" | "point" | "range";
 
 // Fills the defaults an abbreviated key omitted, so the cache only ever sees
 // canonical keys (policies are not keys — see the readme). Today that means
@@ -48,40 +50,57 @@ export function resolveKeyDefaults(
 	return fundamentalsKey(ticker, metric, latestSettledQuarter(today));
 }
 
-// Maps either tier's response — a cache `CacheResponse` or a provider's raw
-// `WriteEntry[]` — onto the resolver's response shape. Both tiers speak the same
-// `WriteEntry`, so a single mapping serves both; the only difference is that the
-// cache wraps its entries in a hit/miss envelope, which we unwrap here.
+// Maps a tier's `WriteEntry[]` onto the resolver's response shape. Both tiers
+// speak the same `WriteEntry` — the provider returns them bare, and a cache HIT is
+// unwrapped to them at the call site — so a single mapping serves both.
 //
 // Pure by design: it only reshapes entries and never reads or writes the cache or
 // provider. Which shape comes back is decided by the key, not the source —
 //   - TICKERS_QUERY -> the whole investable universe (one bulk entry's value)
 //   - any point key -> the nested ticker -> metric -> period facts map
+//   - any range key -> the price series
 export function toResolverResponse(
 	key: AllTickerMetricKey,
-	response: CacheResponse | WriteEntry[],
-	resolvedQueries: Record<string, AllTickerMetricKey>
+	entries: WriteEntry[],
+	resolvedKeysMap: Record<string, AllTickerMetricKey>
 ): PointQueryResponse | TickerQueryResponse | RangeQueryResponse {
-	// The cache wraps its entries in a hit/miss envelope; the provider returns them
-	// bare. Unwrap to the shared WriteEntry[], then multiplex on the key kind — each
-	// branch only routes; the per-kind mapper below does the actual reshaping.
-	const entries = Array.isArray(response) ? response : response.entries;
-
 	switch (keyKind(key)) {
 		case "universe":
 			return {
-				resolved: resolvedQueries,
-				listing: toListings(entries),
-			}
+				resolved: resolvedKeysMap,
+				listing: (entries[0]?.value ?? []) as TickerListing[],
+			};
 		case "point":
 			return {
-				resolved: resolvedQueries,
+				resolved: resolvedKeysMap,
 				...toFacts(entries)
 			};
 		case "range":
 			return {
-				resolved: resolvedQueries,
-				series : toRange(entries),
+				resolved: resolvedKeysMap,
+				series : (entries[0]?.value ?? []) as PriceBar[],
+			};
+	}
+}
+
+export function toResolverBatchResponse(
+	keyKind: KeyKind,
+	entries: WriteEntry[],
+	resolvedKeysMap: Record<string, AllTickerMetricKey>
+): RangeBatchResponse {
+	switch (keyKind) {
+		case "universe":
+			throw new Error("Batch response for universe keys is not supported");
+		case "point":
+			throw new Error("Batch response for point keys is not supported");
+		case "range":
+			const series: Record<string, PriceBar[]> = {};
+			for (const entry of entries) {
+				series[entry.key] = (entry.value ?? []) as PriceBar[]
+			}
+			return {
+				resolved: resolvedKeysMap,
+				series,
 			};
 	}
 }
@@ -89,16 +108,10 @@ export function toResolverResponse(
 // Classifies a key into the response family it maps to. A tickers query is
 // tested first because isPointKey treats the lowercase `tickers`/`tickers.etf`
 // string as a point key.
-function keyKind(key: AllTickerMetricKey): "universe" | "point" | "range" {
+function keyKind(key: AllTickerMetricKey): KeyKind {
 	if (isTickersQuery(key)) return "universe";
 	if (isRangedKey(key)) return "range";
 	return "point";
-}
-
-// The universe is one bulk entry whose `value` is the whole listing set — not a
-// per-ticker fact, so it bypasses the fact map entirely.
-function toListings(entries: WriteEntry[]): TickerListing[] {
-	return (entries[0]?.value ?? []) as TickerListing[];
 }
 
 // Folds point entries into the nested ticker -> metric -> period facts map. A
@@ -113,10 +126,6 @@ function toFacts(entries: WriteEntry[]): ResolvedFacts {
 		}
 	}
 	return { data };
-}
-
-function toRange(entries: WriteEntry[]): PriceBar[] {
-	return (entries[0]?.value ?? []) as PriceBar[];
 }
 
 export type ResolverResponse = {
@@ -135,6 +144,13 @@ export type RangeQueryResponse = ResolverResponse & {
 	series: PriceBar[]
 };
 
+// A batched range result: one series per requested key. `resolved` echoes each
+// requested key to its canonical form, like the single-key responses.
+export type RangeBatchResponse = ResolverResponse & {
+	// requested key -> that ticker's price series (whole available window).
+	series: Record<string, PriceBar[]>
+};
+
 export class TickerResolverImp implements TickerResolver {
 	constructor(
 		private provider: TickerDataProvider,
@@ -147,21 +163,21 @@ export class TickerResolverImp implements TickerResolver {
 	async get(
 		key: AllTickerMetricKey,
 	): Promise<PointQueryResponse | TickerQueryResponse | RangeQueryResponse> {
-		let resolvedQueries: Record<string, AllTickerMetricKey> = {};
+		let resolvedKeysMap: Record<string, AllTickerMetricKey> = {};
 		let resolvedKey = resolveKeyDefaults(key);
-		resolvedQueries[key] = resolvedKey;
+		resolvedKeysMap[key] = resolvedKey;
 
 		if (keyKind(key) === "range") {
 			// TODO: for now we will always fetch the range from the provider.
 			// We need to hanlde gaps in the cache and fetch only the missing data from the provider.
 			let entries = await this.provider.fetch(resolvedKey);
 			await this.cache.put(entries);
-			return toResolverResponse(resolvedKey, entries, resolvedQueries);
+			return toResolverResponse(resolvedKey, entries, resolvedKeysMap);
 		}
 
 		let cacheResponse = await this.cache.get(resolvedKey);
 		if (cacheResponse.status === CacheResponseStatus.HIT) {
-			return toResolverResponse(resolvedKey, cacheResponse, resolvedQueries);
+			return toResolverResponse(resolvedKey, cacheResponse.entries, resolvedKeysMap);
 		}
 		if (cacheResponse.status === CacheResponseStatus.ERROR) {
 			// TODO: for now errors are simply pass-through. We should hanlde each case.
@@ -174,11 +190,24 @@ export class TickerResolverImp implements TickerResolver {
 		if (response.error) {
 			console.error(`Cache put error for key ${resolvedKey}: ${response.error}`);
 		}
-		return toResolverResponse(resolvedKey, entries, resolvedQueries);
+		return toResolverResponse(resolvedKey, entries, resolvedKeysMap);
 	}
 
 	async getBatch(keys: (PointTickerMetricKey | RangedTickerMetricKey)[]) {
-		throw new Error("Method not implemented.");
+		const resolvedKeysMap: Record<string, AllTickerMetricKey> = {};
+		const resolvedKeys: AllTickerMetricKey[] = [];
+		for (const key of keys) {
+			if (keyKind(key) !== "range") {
+				throw new Error(`getBatch only supports range keys, got ${key}`);
+			}
+			const resolvedKey = resolveKeyDefaults(key);
+			resolvedKeysMap[key] = resolvedKey;
+			resolvedKeys.push(resolvedKey);
+		}
+
+		let cacheResponses = await this.provider.fetchBatch(resolvedKeys);
+		await this.cache.put(cacheResponses);
+		return toResolverBatchResponse("range", cacheResponses, resolvedKeysMap);
 	}
 
 	// Hands back a debug view exposing this resolver's provider and cache, so the

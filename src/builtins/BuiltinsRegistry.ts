@@ -12,7 +12,7 @@ import { TickerType } from "../TickerResolver/TickerDataProvider";
 export { BuiltinCallable } from "./BuiltinCallable";
 
 export enum GlobalObjects {
-	PORTFOLIO = "PORTFOLIO"
+	PORTFOLIO = "PORTFOLIO",
 }
 
 export class BuiltinsRegistry {

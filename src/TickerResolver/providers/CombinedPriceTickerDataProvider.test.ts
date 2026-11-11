@@ -28,6 +28,9 @@ function stubProvider(responses: {
 	range?: PriceBar[] | Error;
 	universe?: TickerListing[] | Error;
 	point?: Record<string, unknown> | Error;
+	// Canned fetchBatch result: one range entry per requested key, each carrying
+	// these bars. Lets a test see which provider the composite routed a batch to.
+	batch?: PriceBar[] | Error;
 }): TickerDataProvider {
 	return {
 		async fetch(key: AllTickerMetricKey) {
@@ -42,8 +45,16 @@ function stubProvider(responses: {
 			if (responses.point instanceof Error) throw responses.point;
 			return [{ key, value: responses.point ?? {} }] as any;
 		},
+		async fetchBatch(keys: AllTickerMetricKey[]) {
+			if (responses.batch instanceof Error) throw responses.batch;
+			return keys.map((key) => ({ key, value: responses.batch ?? [] })) as RangeEntry[];
+		},
 	} as TickerDataProvider;
 }
+
+// A batch source that fails if ever reached: the stitch tests never batch, so
+// this guarantees nothing silently routes a batch through them.
+const noBatch = stubProvider({ batch: new Error("batch not expected in this test") });
 
 function bar(date: string, close: number): PriceBar {
 	return { date, close };
@@ -79,7 +90,7 @@ describe("CombinedPriceTickerDataProvider", () => {
 	it("stitches both sides into one series under the bare daily key", async () => {
 		const history = stubProvider({ range: [bar("2020-01-01", 1), bar("2020-01-02", 2)] });
 		const recent = stubProvider({ range: [bar("2020-01-02", 99), bar("2020-01-03", 3)] });
-		const combined = new CombinedPriceTickerDataProvider(history, recent);
+		const combined = new CombinedPriceTickerDataProvider(history, recent, noBatch);
 
 		const entries = await combined.fetch(priceKey);
 		expect(entries).toHaveLength(1);
@@ -94,7 +105,7 @@ describe("CombinedPriceTickerDataProvider", () => {
 	it("falls back to the other side when one throws (symbol in only one feed)", async () => {
 		const history = stubProvider({ range: new Error("no symbol") });
 		const recent = stubProvider({ range: [bar("2020-01-03", 3)] });
-		const combined = new CombinedPriceTickerDataProvider(history, recent);
+		const combined = new CombinedPriceTickerDataProvider(history, recent, noBatch);
 
 		const [{ value: bars }] = await combined.fetch(priceKey);
 		expect(bars).toEqual([bar("2020-01-03", 3)]);
@@ -103,7 +114,7 @@ describe("CombinedPriceTickerDataProvider", () => {
 	it("throws a combined error only when BOTH sides fail", async () => {
 		const history = stubProvider({ range: new Error("no local symbol") });
 		const recent = stubProvider({ range: new Error("network 404") });
-		const combined = new CombinedPriceTickerDataProvider(history, recent);
+		const combined = new CombinedPriceTickerDataProvider(history, recent, noBatch);
 
 		await expect(combined.fetch(priceKey)).rejects.toThrow(/no local symbol[\s\S]*network 404/);
 	});
@@ -111,7 +122,7 @@ describe("CombinedPriceTickerDataProvider", () => {
 	it("delegates a point (fundamentals) key to the recent provider", async () => {
 		const history = stubProvider({ range: new Error("no fundamentals") });
 		const recent = stubProvider({ point: { revenue: 1000 } });
-		const combined = new CombinedPriceTickerDataProvider(history, recent);
+		const combined = new CombinedPriceTickerDataProvider(history, recent, noBatch);
 
 		const [{ value }] = await combined.fetch("AAPL.revenue" as any);
 		expect(value).toEqual({ revenue: 1000 });
@@ -130,7 +141,7 @@ describe("CombinedPriceTickerDataProvider", () => {
 				{ symbol: "NEW", source: [ProviderSource.AlphaVantage], type: TickerType.Etf },
 			],
 		});
-		const combined = new CombinedPriceTickerDataProvider(history, recent);
+		const combined = new CombinedPriceTickerDataProvider(history, recent, noBatch);
 
 		const [{ value }] = await combined.fetch(TICKERS_QUERY);
 		const bySymbol = Object.fromEntries((value as TickerListing[]).map((l) => [l.symbol, l]));
@@ -141,10 +152,27 @@ describe("CombinedPriceTickerDataProvider", () => {
 		expect(bySymbol.AAPL.name).toBe("Apple");
 	});
 
+	it("routes fetchBatch to the batch source, not the stitched feeds", async () => {
+		// Both stitch feeds would throw if batched; only the dedicated batch source
+		// answers, proving the composite delegates batch reads to it alone.
+		const history = stubProvider({ batch: new Error("local has no batch") });
+		const recent = stubProvider({ batch: new Error("network batch would burn quota") });
+		const batch = stubProvider({ batch: [bar("2020-01-01", 1), bar("2020-01-02", 2)] });
+		const combined = new CombinedPriceTickerDataProvider(history, recent, batch);
+
+		const msftKey = priceRangeKey("MSFT", "price", undefined, undefined, Granularity.Daily);
+		const entries = await combined.fetchBatch([priceKey, msftKey]);
+		expect(entries.map((e) => e.key)).toEqual([priceKey, msftKey]);
+		expect((entries[0].value as PriceBar[]).map((b) => b.date)).toEqual([
+			"2020-01-01",
+			"2020-01-02",
+		]);
+	});
+
 	it("keeps one side's universe when the other throws", async () => {
 		const history = stubProvider({ universe: [{ symbol: "OLD", source: [ProviderSource.Local], type: TickerType.Stock }] });
 		const recent = stubProvider({ universe: new Error("listing endpoint down") });
-		const combined = new CombinedPriceTickerDataProvider(history, recent);
+		const combined = new CombinedPriceTickerDataProvider(history, recent, noBatch);
 
 		const [{ value }] = await combined.fetch(TICKERS_QUERY);
 		expect((value as TickerListing[]).map((l) => l.symbol)).toEqual(["OLD"]);

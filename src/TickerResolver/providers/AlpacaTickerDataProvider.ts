@@ -2,6 +2,7 @@ import {
 	PointTickerMetricKey,
 	RangedTickerMetricKey,
 	TickersQuery,
+	AllTickerMetricKey,
 	PointEntry,
 	RangeEntry,
 	TickersEntry,
@@ -15,6 +16,7 @@ import {
 import {
 	TickerDataProvider,
 	ProviderSource,
+	normalizeSymbol,
 } from "../TickerDataProvider";
 
 // A TickerDataProvider backed by Alpaca's Market Data API (data.alpaca.markets).
@@ -97,6 +99,36 @@ type AlpacaBarsResponse = {
 	next_page_token?: string | null;
 };
 
+// The multi-symbol bars response keys `bars` by symbol (a map), unlike the
+// single-symbol response above which is a flat array.
+type AlpacaMultiBarsResponse = {
+	bars?: Record<string, AlpacaBar[]>;
+	next_page_token?: string | null;
+};
+
+// How many symbols to request per multi-symbol call. Alpaca doesn't document a
+// hard cap, but ~100 is the safe practical limit; chunk so a 500-symbol pull
+// stays within it and keeps each URL short.
+const MAX_SYMBOLS_PER_REQUEST = 100;
+
+// Share-class tickers cross the provider boundary in their DSL-safe form
+// (BRK.B -> BRK_B, see normalizeSymbol), but Alpaca's API speaks the dotted
+// spelling (BRK.B) and 400s on the underscore ("invalid symbol: BRK_B"). So we
+// translate `_` -> `.` on the way out and normalize Alpaca's dotted symbols back
+// on the way in (response map keys).
+function tickerToAlpacaSymbol(ticker: string): string {
+	return ticker.replace(/_/g, ".");
+}
+
+// Split a list into fixed-size chunks (the last may be shorter).
+function chunkSymbols<T>(items: T[], size: number): T[][] {
+	const chunks: T[][] = [];
+	for (let i = 0; i < items.length; i += size) {
+		chunks.push(items.slice(i, i + size));
+	}
+	return chunks;
+}
+
 // Coerce a value to a finite number or undefined so a missing OHLV field lands as
 // an absent PriceBar field, not a null the DSL would trip on.
 function toNumber(value: unknown): number | undefined {
@@ -131,6 +163,10 @@ export class AlpacaTickerDataProvider implements TickerDataProvider {
 	private readonly start: string;
 	private readonly fetchImpl: typeof fetch;
 	private readonly verbose: boolean;
+	// TEMP DEBUG (remove later): monotonic counter so each start/finish log line
+	// can be paired and the total request count read off at a glance, to confirm
+	// we aren't over-fetching the server.
+	private requestCount = 0;
 
 	constructor(options: AlpacaProviderOptions) {
 		if (!options.apiKeyId || !options.apiSecret) {
@@ -212,12 +248,99 @@ export class AlpacaTickerDataProvider implements TickerDataProvider {
 		return [{ key: canonical, value: bars }];
 	}
 
+	// ---- range batch (multi-symbol price) path ----
+
+	// Resolve many tickers' daily series in as few calls as the endpoint allows:
+	// request symbols in chunks (MAX_SYMBOLS_PER_REQUEST), and page each chunk to
+	// exhaustion. The multi-symbol response keys bars by symbol, and a symbol's
+	// bars can span several pages, so we accumulate per ticker before emitting.
+	// Returns one entry per REQUESTED key (duplicates included) under its bare
+	// daily key, empty for a ticker the source had no bars for.
+	async fetchBatch(keys: AllTickerMetricKey[]): Promise<RangeEntry[]> {
+		// Runtime is range-only for now (the type stays general per the interface):
+		// validate each key the same way fetchRange does, rejecting non-range keys,
+		// and record the ticker per key position so the result map doesn't re-parse.
+		const tickerForKey: string[] = [];
+		for (const key of keys) {
+			if (!isRangedKey(key)) {
+				throw new Error(
+					`Alpaca fetchBatch only supports range (price) keys for now, got "${key}"`,
+				);
+			}
+			const { ticker, metric, granularity } = parseRangeKey(key);
+			if (metric !== PRICE_METRIC) {
+				throw new Error(
+					`Alpaca provider only serves the "${PRICE_METRIC}" range metric, got "${metric}" (key ${key})`,
+				);
+			}
+			if (granularity !== undefined && granularity !== Granularity.Daily) {
+				throw new Error(
+					`Alpaca provider only serves daily "${PRICE_METRIC}", got granularity "${granularity}"`,
+				);
+			}
+			tickerForKey.push(ticker);
+		}
+		const unique = [...new Set(tickerForKey)];
+
+		// One bucket per unique ticker, filled across chunks and pages.
+		const barsByTicker = new Map<string, PriceBar[]>();
+		for (const t of unique) barsByTicker.set(t, []);
+
+		for (const chunk of chunkSymbols(unique, MAX_SYMBOLS_PER_REQUEST)) {
+			let pageToken: string | undefined;
+			do {
+				const doc = await this.getMultiBars(chunk, pageToken);
+				for (const [symbol, rawBars] of Object.entries(doc.bars ?? {})) {
+					// Alpaca echoes the dotted spelling (BRK.B); our buckets are keyed
+					// by the normalized ticker (BRK_B), so translate back before lookup.
+					const target = barsByTicker.get(normalizeSymbol(symbol));
+					if (target === undefined) continue; // a symbol we didn't ask for
+					for (const raw of rawBars) {
+						const bar = alpacaBarToPriceBar(raw);
+						if (bar !== undefined) target.push(bar);
+					}
+				}
+				pageToken = doc.next_page_token ?? undefined;
+			} while (pageToken !== undefined);
+		}
+
+		// One entry per requested key, under its canonical bare daily key. Reuse the
+		// ticker recorded per position above rather than re-parsing the key.
+		return tickerForKey.map((ticker) => {
+			const canonical = priceRangeKey(
+				ticker,
+				PRICE_METRIC,
+				undefined,
+				undefined,
+				Granularity.Daily,
+			);
+			return { key: canonical, value: barsByTicker.get(ticker) ?? [] };
+		});
+	}
+
 	// ---- http ----
 
 	private async getBars(
 		ticker: string,
 		pageToken: string | undefined,
 	): Promise<AlpacaBarsResponse> {
+		const params = this.barsParams(pageToken);
+		const url = `${this.baseUrl}/v2/stocks/${encodeURIComponent(tickerToAlpacaSymbol(ticker))}/bars?${params.toString()}`;
+		return this.request<AlpacaBarsResponse>(url, pageToken !== undefined);
+	}
+
+	private async getMultiBars(
+		symbols: string[],
+		pageToken: string | undefined,
+	): Promise<AlpacaMultiBarsResponse> {
+		const params = this.barsParams(pageToken);
+		params.set("symbols", symbols.map(tickerToAlpacaSymbol).join(","));
+		const url = `${this.baseUrl}/v2/stocks/bars?${params.toString()}`;
+		return this.request<AlpacaMultiBarsResponse>(url, pageToken !== undefined);
+	}
+
+	// The shared query params for a daily-bars request (single- or multi-symbol).
+	private barsParams(pageToken: string | undefined): URLSearchParams {
 		const params = new URLSearchParams({
 			timeframe: "1Day",
 			start: this.start,
@@ -226,11 +349,18 @@ export class AlpacaTickerDataProvider implements TickerDataProvider {
 			limit: "10000",
 		});
 		if (pageToken !== undefined) params.set("page_token", pageToken);
-		const url = `${this.baseUrl}/v2/stocks/${encodeURIComponent(ticker)}/bars?${params.toString()}`;
+		return params;
+	}
 
-		if (this.verbose) {
-			console.error(`[alpaca] GET ${url}${pageToken ? " (paged)" : ""}`);
-		}
+	// Authenticated GET + verbose logging + HTTP-error handling, shared by the
+	// single- and multi-symbol bar fetches.
+	private async request<T>(url: string, paged: boolean): Promise<T> {
+		// TEMP DEBUG (remove later): log every request's start and finish with a
+		// paired id, duration and byte count so we can confirm how many calls go to
+		// the server. Always on (not gated by verbose) while diagnosing fetch volume.
+		const id = ++this.requestCount;
+		const startedAt = Date.now();
+		console.error(`[alpaca] → #${id} GET ${url}${paged ? " (paged)" : ""}`);
 		const res = await this.fetchImpl(url, {
 			headers: {
 				"APCA-API-KEY-ID": this.apiKeyId,
@@ -238,12 +368,15 @@ export class AlpacaTickerDataProvider implements TickerDataProvider {
 			},
 		});
 		const text = await res.text();
+		console.error(
+			`[alpaca] ← #${id} ${res.status} (${Date.now() - startedAt}ms, ${text.length}b)`,
+		);
 		if (this.verbose) {
-			console.error(`[alpaca] ${res.status} response:\n${text}`);
+			console.error(`[alpaca] #${id} body:\n${text}`);
 		}
 		if (!res.ok) {
 			throw new Error(`Alpaca request failed ${res.status}: ${text}`);
 		}
-		return JSON.parse(text) as AlpacaBarsResponse;
+		return JSON.parse(text) as T;
 	}
 }

@@ -14,17 +14,26 @@ import {
 	RangedTickerMetricKey, isRangedKey,
 	isTickersQuery,
 	parsePointKey,
+	type PriceBar,
 	TICKERS_QUERY,
 } from "./TickerResolver/models.js";
 import type { TickerListing } from "./TickerResolver/TickerDataProvider.js";
 import { createProvider } from "./TickerResolver/providers/index.js";
-import { openNodePointCache } from "./TickerResolver/sqlite/nodeSqliteCache.js";
+import { createSqlCache } from "./TickerResolver/sqlite/engines/sqlCacheFactory.js";
 import {
 	seedTestTickers,
 	TEST_ETF_SYMBOLS,
 	TEST_STOCK_SYMBOLS,
 } from "./TickerResolver/testFixtures.js";
 import Interpreter from "./Interpreter.js";
+import { createTickerResolver as createResolverHandle } from "./TickerResolver/createResolver.js";
+import { BacktestCalculator } from "./backtest/BacktestCalculator.js";
+import { NaiveBacktestCalculator } from "./backtest/NaiveBacktestCalculator.js";
+import { TerminalBacktestRenderer } from "./backtest/TerminalBacktestRenderer.js";
+import type { CurvePoint } from "./backtest/types.js";
+import { Portfolio } from "./builtins/Portfolio.js";
+import { Position } from "./builtins/Position.js";
+import { Percentage } from "./models/Percentage.js";
 import TickerDataCollector from "./TickerDataCollector.js";
 import { isPageable, scrollTable } from "./pager.js";
 import { describeTokens, describeTree, parse } from "./parse.js";
@@ -65,26 +74,38 @@ function fail(message: string): never {
 // ---- commands ----
 
 // Options shared by the interpreting commands (`run`, `eval`, `repl`): where
-// the resolver's cache lives and which provider backs a miss.
+// the resolver's cache lives and which provider backs a miss. `run` also carries
+// the chart knobs (it draws a back-test graph by default); the others ignore them.
 type RunOptions = ResolverOptions;
 
-async function runScript(script: string, opts: RunOptions): Promise<void> {
+// `run` extends the base with the chart options plus a toggle to suppress it.
+type RunScriptOptions = RunOptions & ChartOptions & { graph: boolean };
+
+async function runScript(script: string, opts: RunScriptOptions): Promise<void> {
 	// The grammar terminates statements with NEWLINE; guarantee a trailing one
 	// so a file/string without a final newline doesn't trip error recovery.
 	const parsed = parse(script.endsWith("\n") ? script : script + "\n");
 
-	const interpreter = await Interpreter.create(
-		opts.cache,
-		opts.source,
-		opts.verbose,
-	);
+	const handle = await createResolverHandle(opts.cache, opts.source, opts.verbose);
+	const interpreter = await Interpreter.createWithHandle(handle);
 	try {
 		const value = await interpreter.interpret(parsed.tree);
 		if (value !== null && value !== undefined) {
 			console.log(formatResult(value));
 		}
+		// A portfolio with holdings also gets its back-tested equity curve charted
+		// below the list, unless `--no-graph` was passed. Anything else (a bare
+		// number, an empty portfolio) has nothing to price, so the chart is skipped.
+		if (
+			opts.graph &&
+			value instanceof Portfolio &&
+			value.topLevelHoldings().length > 0
+		) {
+			console.log(await chartPortfolio(value, handle.resolver, opts));
+		}
 	} finally {
-		interpreter.close();
+		handle.flush();
+		handle.close();
 	}
 }
 
@@ -219,6 +240,175 @@ async function cmdFetch(keys: string[], opts: FetchOptions): Promise<void> {
 	}
 }
 
+type QueryOptions = ResolverOptions & { json: boolean };
+
+// Turn a user-friendly query into a resolver key. A `price` metric (or an
+// explicit `@` prefix) is a ranged key; anything else is a point key. This lets
+// the caller type `RKLB.price` instead of `@RKLB.price`.
+function queryToKey(raw: string): AllTickerMetricKey {
+	if (raw.startsWith("@")) return raw as RangedTickerMetricKey;
+	if (raw.split(".")[1] === "price") return `@${raw}` as RangedTickerMetricKey;
+	return raw as PointTickerMetricKey;
+}
+
+// Answer a TickerResolver query: convert each string to a key, resolve it, and
+// print the answer. Default output is a `dig`-style one-liner — the value pulled
+// out of the resolver envelope, tab-separated so it pipes into cut/awk; `--json`
+// dumps the full `{resolved, data|series}` envelope instead.
+async function cmdQuery(queries: string[], opts: QueryOptions): Promise<void> {
+	const { resolver, flush, close } = await createTickerResolver(
+		opts.cache,
+		opts.source,
+		opts.verbose,
+	);
+	try {
+		for (const raw of queries) {
+			const key = queryToKey(raw);
+			if (isRangedKey(key)) {
+				const response = await resolver.get(key as RangedTickerMetricKey);
+				if (opts.json) console.log(JSON.stringify(response, null, 2));
+				else printAnswer(raw, answerFromSeries(response.series));
+			} else {
+				const response = await resolver.get(key as PointTickerMetricKey);
+				if (opts.json) console.log(JSON.stringify(response, null, 2));
+				else printAnswer(raw, answerFromFacts(response.data));
+			}
+		}
+	} finally {
+		flush();
+		close();
+	}
+}
+
+// The single (value, period) a query resolves to, or null when nothing did.
+// `period` is the fiscal period a fact is filed under, or the bar date of a
+// price — the bit of context that tells you *which* value you got.
+type QueryAnswer = { value: unknown; period?: string } | null;
+
+// Pull the one fact out of a point response's nested ticker -> metric -> period
+// map. A query names one ticker and one metric, so there is a single metric map
+// holding a single (canonical) period; its value is the answer.
+function answerFromFacts(
+	data: Record<string, Record<string, Record<string, unknown>>>,
+): QueryAnswer {
+	for (const metrics of Object.values(data)) {
+		for (const periods of Object.values(metrics)) {
+			const [period, value] = Object.entries(periods)[0] ?? [];
+			if (period !== undefined) return { value, period };
+		}
+	}
+	return null;
+}
+
+// A price query's answer is the latest bar's close. The series is chronological
+// (oldest first, like printSeries' head/tail), so the last bar is newest.
+function answerFromSeries(series: PriceBar[]): QueryAnswer {
+	const last = series[series.length - 1];
+	return last ? { value: last.close, period: last.date } : null;
+}
+
+// One answer line: `query<TAB>value<TAB>(period)`, tab-separated so it pipes into
+// cut/awk. A list/object value is JSON-encoded onto the single line; a miss
+// prints the query with an empty value.
+function printAnswer(query: string, answer: QueryAnswer): void {
+	if (answer === null) {
+		console.log(`${query}\t`);
+		return;
+	}
+	const value =
+		typeof answer.value === "object" && answer.value !== null
+			? JSON.stringify(answer.value)
+			: String(answer.value);
+	const period = answer.period ? `\t(${answer.period})` : "";
+	console.log(`${query}\t${value}${period}`);
+}
+
+// Exercise the RANGE batch path: many price keys resolved in one call. Default
+// goes through resolver.getBatch (fetchBatch -> cache.put); --provider hits the
+// provider's fetchBatch directly and prints each series, like `fetch --provider`.
+// Only range (price) keys are allowed — getBatch and fetchBatch reject the rest.
+async function cmdBatch(keys: string[], opts: FetchOptions): Promise<void> {
+	const rangeKeys = keys.map((raw) => {
+		const key = raw as AllTickerMetricKey;
+		if (!isRangedKey(key)) {
+			throw new Error(`batch only takes range keys (e.g. @AAPL.price), got ${raw}`);
+		}
+		return key as RangedTickerMetricKey;
+	});
+
+	if (opts.provider) {
+		const provider = createProvider(opts.source, opts.verbose);
+		const entries = await provider.fetchBatch(rangeKeys);
+		for (const entry of entries) {
+			printEntries(entry.key as AllTickerMetricKey, [entry], opts);
+		}
+		return;
+	}
+
+	const { resolver, flush, close } = await createTickerResolver(
+		opts.cache,
+		opts.source,
+		opts.verbose,
+	);
+	try {
+		// The thing under test: one getBatch call fans out to the provider's
+		// fetchBatch, caches the result, and hands back one price series per key.
+		const response = await resolver.getBatch(rangeKeys);
+		flush();
+		if (opts.json) {
+			console.log(JSON.stringify(response, null, 2));
+			return;
+		}
+		// Iterate the series map itself rather than indexing it by `resolved`:
+		// the provider files each series under its own canonical key (today a bare
+		// `@T.price.daily`), which doesn't match the from/to key `resolved` echoes,
+		// so a lookup by the resolved key would come up empty.
+		const seriesEntries = Object.entries(response.series) as [
+			string,
+			PriceBar[],
+		][];
+		if (seriesEntries.length === 0) {
+			console.log("getBatch returned no series");
+		}
+		for (const [key, series] of seriesEntries) {
+			printSeries(key, series, opts.all);
+		}
+	} finally {
+		close();
+	}
+}
+
+// A returned key's price series: a header line (key + bar count) plus one line
+// per bar. A long series prints just its head and tail unless --all is given, so
+// a multi-year daily series doesn't flood the terminal.
+const SERIES_HEAD_TAIL = 5;
+function printSeries(key: string, series: PriceBar[], all: boolean): void {
+	console.log(`${key}  (${series.length} bar${series.length === 1 ? "" : "s"})`);
+	if (series.length === 0) return;
+
+	if (all || series.length <= SERIES_HEAD_TAIL * 2) {
+		for (const bar of series) console.log(`  ${formatBar(bar)}`);
+		return;
+	}
+	for (const bar of series.slice(0, SERIES_HEAD_TAIL)) {
+		console.log(`  ${formatBar(bar)}`);
+	}
+	const hidden = series.length - SERIES_HEAD_TAIL * 2;
+	console.log(`  ... ${hidden} more bar${hidden === 1 ? "" : "s"} (use --all to show every bar)`);
+	for (const bar of series.slice(-SERIES_HEAD_TAIL)) {
+		console.log(`  ${formatBar(bar)}`);
+	}
+}
+
+// One price bar as a compact line: always the date and close, with adjusted
+// close and volume appended only when the source supplied them.
+function formatBar(bar: PriceBar): string {
+	const parts = [bar.date, `close=${bar.close}`];
+	if (bar.adjClose !== undefined) parts.push(`adj=${bar.adjClose}`);
+	if (bar.volume !== undefined) parts.push(`vol=${bar.volume}`);
+	return parts.join("  ");
+}
+
 export type CacheOptions = ResolverOptions & {
 	json: boolean;
 	// Max rows to print for the `tickers` universe listing (0 = all). Ignored by
@@ -343,7 +533,7 @@ async function cmdCollect(file: string, opts: CollectOptions): Promise<void> {
 // back to disk. Re-runnable: point facts upsert and the universe unions on
 // conflict, so re-seeding just refreshes the same rows.
 async function cmdSeed(opts: { cache: string }): Promise<void> {
-	const { cache, flush, close } = await openNodePointCache(opts.cache);
+	const { cache, flush, close } = await createSqlCache(opts.cache);
 	try {
 		await seedTestTickers(cache);
 		flush();
@@ -357,6 +547,98 @@ async function cmdSeed(opts: { cache: string }): Promise<void> {
 	} finally {
 		close();
 	}
+}
+
+// The chart knobs shared by `backtest` and `run`: the braille canvas size and
+// which benchmark (if any) to overlay. `--no-benchmark` sets `benchmark` false.
+type ChartOptions = {
+	width: number;
+	height: number;
+	benchmark: string | false;
+};
+
+type BacktestOptions = RunOptions & ChartOptions;
+
+// Resolver type without naming a new import: whatever createResolverHandle hands
+// back as `.resolver` (also what the back-test calculators take).
+type Resolver = Awaited<ReturnType<typeof createResolverHandle>>["resolver"];
+
+// Back-test a portfolio's basket and render its equity curve for the terminal.
+// Given a portfolio and the resolver that priced it, this is the whole chart:
+// the calculator reuses the resolver for raw price series (bypassing the
+// interpreter's hydration, as it wants bare numbers), then an optional benchmark
+// is overlaid and the result is drawn. `run` and `backtest` both feed a portfolio
+// through here so the chart is identical. See NaiveBacktestCalculator and
+// TerminalBacktestRenderer.
+async function chartPortfolio(
+	portfolio: Portfolio,
+	resolver: Resolver,
+	opts: ChartOptions,
+): Promise<string> {
+	const result = await new BacktestCalculator(resolver).run(portfolio);
+
+	// Overlay a benchmark (default VOO) for comparison: price it on its own as a
+	// single-name back-test, then clip both curves to their shared window and
+	// renormalize each to 1.0 at the common start so the lines are comparable.
+	if (opts.benchmark && result.curve.length > 0) {
+		const bench = await new NaiveBacktestCalculator(resolver).run([
+			new Position(opts.benchmark, new Percentage(100)),
+		]);
+		if (bench.curve.length > 0) {
+			const [curve, benchCurve] = alignCurves(result.curve, bench.curve);
+			if (curve.length > 0 && benchCurve.length > 0) {
+				result.curve = curve;
+				result.benchmark = { label: opts.benchmark, curve: benchCurve };
+			}
+		}
+	}
+
+	const renderer = new TerminalBacktestRenderer({
+		width: opts.width,
+		height: opts.height,
+	});
+	return renderer.render(result);
+}
+
+// Interpret a script down to a Portfolio, then chart its back-tested equity curve
+// in the terminal. One resolver backs both halves: the interpreter resolves the
+// script's facts, and chartPortfolio reuses it for the raw price series.
+async function cmdBacktest(file: string, opts: BacktestOptions): Promise<void> {
+	const script = readFileSync(file, "utf8");
+	const parsed = parse(script.endsWith("\n") ? script : script + "\n");
+
+	const handle = await createResolverHandle(opts.cache, opts.source, opts.verbose);
+	const interpreter = await Interpreter.createWithHandle(handle);
+	try {
+		const value = await interpreter.interpret(parsed.tree);
+		if (!(value instanceof Portfolio) || value.topLevelHoldings().length === 0) {
+			fail("script did not evaluate to a portfolio with holdings to back-test");
+		}
+		console.log(await chartPortfolio(value, handle.resolver, opts));
+	} finally {
+		handle.flush();
+		handle.close();
+	}
+}
+
+// Clip two equity curves to the date range they share and renormalize each to 1.0
+// at the common start, so an overlay begins both lines at the same point on the
+// same x-axis and reflects performance over the identical window. ISO dates
+// compare lexicographically, so plain string comparison orders them.
+function alignCurves(a: CurvePoint[], b: CurvePoint[]): [CurvePoint[], CurvePoint[]] {
+	const start = a[0].date > b[0].date ? a[0].date : b[0].date;
+	const aEnd = a[a.length - 1].date;
+	const bEnd = b[b.length - 1].date;
+	const end = aEnd < bEnd ? aEnd : bEnd;
+
+	const clip = (curve: CurvePoint[]): CurvePoint[] => {
+		const window = curve.filter((p) => p.date >= start && p.date <= end);
+		if (window.length === 0) return window;
+		const base = window[0].value;
+		return window.map((p) => ({ date: p.date, value: p.value / base }));
+	};
+
+	return [clip(a), clip(b)];
 }
 
 // ---- output helpers ----
@@ -546,7 +828,7 @@ function printEntries(
 
 const program = new Command();
 
-program.name("etfMaker").description("etfMaker dev CLI").showHelpAfterError();
+program.name("etfmaker").description("etfmaker dev CLI").showHelpAfterError();
 
 // Each shared flag is built by one factory so its spelling and default can't
 // drift between commands; only wording (and the cache-tier source default)
@@ -580,21 +862,47 @@ function withRunOptions(cmd: Command): Command {
 		.addOption(verboseOption());
 }
 
-withRunOptions(
-	program
-		.command("run")
-		.description("Parse and interpret a PortfolioScript file")
-		.argument("<file>", "PortfolioScript file to run"),
-).action((file: string, opts: RunOptions) =>
+// The chart flags shared by `run` and `backtest`: the braille canvas size and the
+// benchmark overlay (default VOO; `--no-benchmark` turns it off).
+function withChartOptions(cmd: Command): Command {
+	return cmd
+		.option("--width <n>", "Chart width in characters", (v) => Number.parseInt(v, 10), 64)
+		.option("--height <n>", "Chart height in characters", (v) => Number.parseInt(v, 10), 12)
+		.option("--benchmark <symbol>", "Overlay a benchmark ticker to compare against", "VOO")
+		.option("--no-benchmark", "Chart the portfolio alone, without a benchmark");
+}
+
+withChartOptions(
+	withRunOptions(
+		program
+			.command("run")
+			.description("Parse and interpret a PortfolioScript file, then chart its portfolio's back-tested equity curve")
+			.argument("<file>", "PortfolioScript file to run")
+			.option("--no-graph", "Skip the back-test chart; just print the result"),
+	),
+).action((file: string, opts: RunScriptOptions) =>
 	runScript(readFileSync(file, "utf8"), opts),
 );
+
+withChartOptions(
+	withRunOptions(
+		program
+			.command("backtest")
+			.description("Interpret a script to a portfolio, then chart its back-tested equity curve")
+			.argument("<file>", "PortfolioScript file whose portfolio to back-test"),
+	),
+).action((file: string, opts: BacktestOptions) => cmdBacktest(file, opts));
 
 withRunOptions(
 	program
 		.command("eval")
 		.description("Parse and interpret an inline script string")
 		.argument("<script>", "PortfolioScript source"),
-).action((script: string, opts: RunOptions) => runScript(script, opts));
+).action((script: string, opts: RunOptions) =>
+	// `eval` keeps the bare print-the-result behavior: no chart (graph off makes
+	// the chart knobs irrelevant).
+	runScript(script, { ...opts, graph: false, width: 0, height: 0, benchmark: false }),
+);
 
 withRunOptions(
 	program
@@ -640,6 +948,62 @@ Examples:
   npm run cli -- fetch VOO.revenue AAPL.net_income
   npm run cli -- fetch VOO.revenue --provider
   npm run cli -- fetch IBM.net_income --source alphavantage --provider`,
+	);
+
+program
+	.command("query")
+	.alias("q")
+	.description("Resolve a TickerResolver query and print the answer (cache -> provider)")
+	.argument("<queries...>", "Ticker queries (e.g. AAPL.revenue, RKLB.price)")
+	.addOption(sourceOption())
+	.addOption(cacheOption())
+	.addOption(jsonOption("Print raw JSON instead of a formatted line"))
+	.addOption(verboseOption())
+	.action(cmdQuery)
+	.addHelpText(
+		"after",
+		`
+A friendlier front door than \`fetch\`: it takes the plain query a user would
+type and routes it for you. A \`price\` metric becomes a ranged (price-series)
+query; anything else is a point (fundamentals) query. The \`@\` prefix is
+optional — add it to force a ranged query.
+
+Examples:
+  npm run cli -- query AAPL.revenue
+  npm run cli -- query RKLB.price
+  npm run cli -- q VOO.holdings MSFT.net_income`,
+	);
+
+program
+	.command("batch")
+	.description("Batch-fetch RANGE (price) keys in one call (resolver.getBatch)")
+	.argument("<keys...>", "Range keys (e.g. @AAPL.price @MSFT.price)")
+	.addOption(sourceOption())
+	.option(
+		"--provider",
+		"Hit the provider's fetchBatch directly and print each series",
+		false,
+	)
+	.addOption(cacheOption())
+	.option(
+		"--all",
+		"Show every co-fetched neighbour, not just the requested metric",
+		false,
+	)
+	.addOption(jsonOption("Print raw JSON instead of a formatted table"))
+	.addOption(verboseOption())
+	.action(cmdBatch)
+	.addHelpText(
+		"after",
+		`
+Only range (price) keys are accepted; point keys are rejected. Alpaca is the
+only source that implements fetchBatch today, so use --source alpaca and set
+both ALPACA_API_KEY_ID and ALPACA_API_SECRET_KEY. Default mode runs through
+resolver.getBatch (returns no series yet); --provider prints the fetched bars.
+
+Examples:
+  npm run cli -- batch @AAPL.price @MSFT.price --source alpaca
+  npm run cli -- batch @AAPL.price --provider --source alpaca`,
 	);
 
 program

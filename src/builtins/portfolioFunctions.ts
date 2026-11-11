@@ -3,28 +3,33 @@ import { Percentage, PercentageConstants } from "../models/Percentage";
 import { BuiltinCallable } from "./BuiltinCallable";
 import { GlobalObjects } from "./BuiltinsRegistry";
 import { Portfolio } from "./Portfolio";
-import { Position } from "./Position";
+import { CompositePosition, Position } from "./Position";
 import { ETFStockTickerObj, StockTickerObj } from "./StockTickerObj";
+
+// Build the Position identity (symbol + name, at a nominal 100% base) that the
+// Portfolio ops take; the actual `scale` is applied inside the Portfolio.
+function positionFor(ticker: StockTickerObj): Position {
+	const listing = ticker.getTicker();
+	return new Position(listing.symbol, new Percentage(100), listing.name);
+}
+
+async function compositePositionFor(ticker: ETFStockTickerObj): Promise<CompositePosition> {
+	const listing = ticker.getTicker();
+	return new CompositePosition(listing.symbol, new Percentage(100), await ticker.getHoldings(), listing.name);
+}
 
 export async function add_inner(enviroment: Enviroment, ticker: StockTickerObj, percentage: Percentage | PercentageConstants) {
 	let portfolio = enviroment.get(GlobalObjects.PORTFOLIO) as Portfolio;
 	if (!(ticker instanceof ETFStockTickerObj))
 		throw new Error(`Cannot expand holdings of '${ticker.getTicker().symbol}': it is a stock, and only ETFs and portfolios have holdings.`)
 
-	portfolio.addHoldings(
-		await ticker.getHoldings(),
-		percentage
-	)
+	portfolio.addCompositeHolding(await compositePositionFor(ticker), percentage);
 	return portfolio;
 }
 
 export async function add(enviroment: Enviroment, ticker: StockTickerObj, percentage: Percentage | PercentageConstants) {
 	let portfolio = enviroment.get(GlobalObjects.PORTFOLIO) as Portfolio;
-	let tickerListing = ticker.getTicker();
-	portfolio.addHoldings(
-		[new Position(tickerListing.symbol, new Percentage(100), tickerListing.name)],
-		percentage
-	);
+	portfolio.addSimpleHolding(positionFor(ticker), percentage);
 	return portfolio;
 }
 
@@ -33,20 +38,13 @@ export async function subtract_inner(enviroment: Enviroment, ticker: StockTicker
 	if (!(ticker instanceof ETFStockTickerObj))
 		throw new Error(`Cannot expand holdings of '${ticker.getTicker().symbol}': it is a stock, and only ETFs and portfolios have holdings.`)
 
-	portfolio.removeHoldings(
-		await ticker.getHoldings(),
-		percentage
-	)
+	portfolio.removeInnerHolding(await compositePositionFor(ticker), percentage);
 	return portfolio;
 }
 
 export async function subtract(enviroment: Enviroment, ticker: StockTickerObj, percentage: Percentage | PercentageConstants) {
 	let portfolio = enviroment.get(GlobalObjects.PORTFOLIO) as Portfolio;
-	let tickerListing = ticker.getTicker();
-	portfolio.removeHoldings(
-		[new Position(tickerListing.symbol, new Percentage(100), tickerListing.name)],
-		percentage
-	);
+	portfolio.removeHolding(positionFor(ticker), percentage);
 	return portfolio;
 }
 

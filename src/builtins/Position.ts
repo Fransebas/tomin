@@ -23,3 +23,19 @@ export class Position extends ObjectInstance {
 		this.values.set("weight", { value: weight, isConstant: true });
 	}
 }
+
+// A fund held with its basket intact (added with `++`). It *is* a Position — same
+// symbol/weight/name identity — so it can be passed and stored anywhere a Position
+// is; it just carries `inner`, the fund's own holdings at their fund-relative weights
+// (e.g. TSLA at 7.71% of VOO). Still a plain model: Portfolio owns the logic that
+// expands it into its weighted constituents.
+export class CompositePosition extends Position {
+	constructor(
+		symbol: string,
+		weight: Percentage,
+		readonly inner: Position[],
+		name?: string,
+	) {
+		super(symbol, weight, name);
+	}
+}

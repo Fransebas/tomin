@@ -1,14 +1,8 @@
 import sqlite3InitModule from "@sqlite.org/sqlite-wasm";
 import type { Sqlite3Static } from "@sqlite.org/sqlite-wasm";
-import { SqliteTickerCache } from "./SqliteTickerCache";
-
-// A browser-opened cache. There is no `flush()` counterpart to the Node
-// factory: the OPFS SAHPool VFS writes straight through to Origin-Private File
-// System storage, so every put is already durable across reloads.
-export type BrowserPointCache = {
-	cache: SqliteTickerCache;
-	close: () => void;
-};
+import { Oo1SqlDatabase } from "./Oo1SqlDatabase";
+import { SqliteTickerCache } from "../SqliteTickerCache";
+import type { CacheHandle } from "./CacheHandle";
 
 // The WASM module is expensive to init and safe to share, so do it once.
 let sqlite3Promise: Promise<Sqlite3Static> | undefined;
@@ -28,7 +22,7 @@ function getSqlite3(): Promise<Sqlite3Static> {
 export async function openBrowserPointCache(opts?: {
 	filename?: string;
 	directory?: string;
-}): Promise<BrowserPointCache> {
+}): Promise<CacheHandle> {
 	const sqlite3 = await getSqlite3();
 	const poolUtil = await sqlite3.installOpfsSAHPoolVfs({
 		directory: opts?.directory,
@@ -36,6 +30,8 @@ export async function openBrowserPointCache(opts?: {
 	const db = new poolUtil.OpfsSAHPoolDb(
 		opts?.filename ?? "/ticker-cache.sqlite",
 	);
-	const cache = SqliteTickerCache.create(db);
-	return { cache, close: () => db.close() };
+	const cache = SqliteTickerCache.create(new Oo1SqlDatabase(db));
+	// OPFS writes through to durable storage, so there is nothing to flush — the
+	// no-op keeps the CacheHandle shape identical to the other engines'.
+	return { cache, flush: () => {}, close: () => db.close() };
 }

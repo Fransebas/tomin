@@ -8,6 +8,10 @@ src/generated/
 dist/
 build/
 
+# Compiled standalone CLI binary (built on demand via `npm run build:bin`;
+# platform-specific and large, so not committed)
+bin/
+
 # Logs
 *.log
 npm-debug.log*
@@ -31,3 +35,9 @@ Thumbs.db
 
 # TypeScript
 *.tsbuildinfo
+
+# SQLite cache (not version-controlled; transfer manually or rebuild via `npm run cli -- seed`)
+cache.sqlite
+cache.sqlite-journal
+cache.sqlite-wal
+cache.sqlite-shm

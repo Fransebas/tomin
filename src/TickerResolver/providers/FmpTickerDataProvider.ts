@@ -8,9 +8,11 @@ import {
 import {
 	TICKERS_QUERY,
 	TickersQuery,
+	AllTickerMetricKey,
 	PointEntry,
 	RangeEntry,
 	TickersEntry,
+	WriteEntry,
 	Period,
 	PointTickerMetricKey,
 	RangedTickerMetricKey,
@@ -308,6 +310,12 @@ export class FmpTickerDataProvider implements TickerDataProvider {
 			return this.fetchRange(key);
 		}
 		return this.fetchPoint(key);
+	}
+
+	// Not yet implemented: no multi-symbol batch path for FMP today. Throws until
+	// there's a reason to add it.
+	fetchBatch(_keys: AllTickerMetricKey[]): Promise<WriteEntry[]> {
+		throw new Error("FmpTickerDataProvider does not implement fetchBatch yet");
 	}
 
 	// ---- point (fundamentals) path ----

@@ -6,9 +6,11 @@ import {
 	PointTickerMetricKey,
 	RangedTickerMetricKey,
 	TickersQuery,
+	AllTickerMetricKey,
 	PointEntry,
 	RangeEntry,
 	TickersEntry,
+	WriteEntry,
 	TICKERS_QUERY,
 	Granularity,
 	PriceBar,
@@ -138,6 +140,13 @@ export class LocalPriceTickerDataProvider implements TickerDataProvider {
 		throw new Error(
 			`Local price provider has no fundamentals; point key "${key}" has no local source (use a network provider)`,
 		);
+	}
+
+	// Not yet implemented: the local DB has no notion of a bulk read beyond the
+	// per-symbol query, so a batch would just be N single reads. Throws until
+	// there's a reason to add it.
+	fetchBatch(_keys: AllTickerMetricKey[]): Promise<WriteEntry[]> {
+		throw new Error("LocalPriceTickerDataProvider does not implement fetchBatch yet");
 	}
 
 	// ---- range (price) path ----

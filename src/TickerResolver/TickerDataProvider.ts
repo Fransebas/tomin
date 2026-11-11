@@ -2,9 +2,11 @@ import {
 	PointTickerMetricKey,
 	RangedTickerMetricKey,
 	TickersQuery,
+	AllTickerMetricKey,
 	PointEntry,
 	RangeEntry,
 	TickersEntry,
+	WriteEntry,
 } from "./models";
 
 // ---- Provider layer ----
@@ -103,4 +105,19 @@ export interface TickerDataProvider {
 	fetch(query: TickersQuery): Promise<TickersEntry[]>;
 
 	fetch(query: PointTickerMetricKey | RangedTickerMetricKey | TickersQuery): Promise<PointEntry[] | RangeEntry[] | TickersEntry[]>;
+
+	// Batch counterpart to fetch() for RANGE (price) keys: resolve many tickers'
+	// series in as few upstream calls as the source allows — one multi-symbol
+	// request instead of one per ticker. Returns one RangeEntry per requested key,
+	// each under its canonical bare daily key, with an empty value for a ticker the
+	// source had no bars for.
+	//
+	// Takes any key kind so the signature doesn't bake in today's limitation: the
+	// RUNTIME only handles range (price) keys for now and throws on others, but the
+	// type stays general (AllTickerMetricKey in, WriteEntry out) so callers and a
+	// future point/universe batch aren't boxed in.
+	//
+	// Every provider declares it, but only sources with a real multi-symbol
+	// endpoint implement it today (Alpaca); the rest throw until they're needed.
+	fetchBatch(keys: AllTickerMetricKey[]): Promise<WriteEntry[]>;
 }

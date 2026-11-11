@@ -2,11 +2,15 @@
   "name": "etfMaker",
   "version": "1.0.0",
   "type": "module",
+  "bin": {
+    "etfmaker": "src/cli.ts"
+  },
   "scripts": {
     "antlr": "java -jar antlr-4.13.2-complete.jar -Dlanguage=TypeScript -visitor -o ./src/generated PortfolioScript.g4",
     "clean": "rm -rf ./src/generated",
     "start": "tsx src/main.ts",
     "cli": "tsx src/cli.ts",
+    "build:bin": "bun build --compile ./src/cli.ts --outfile bin/etfmaker",
     "playground": "tsx src/playground.ts",
     "build-prices": "tsx src/TickerResolver/providers/local/buildLocalPriceDb.ts",
     "test": "vitest run",

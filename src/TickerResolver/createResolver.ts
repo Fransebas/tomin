@@ -1,7 +1,7 @@
 import { createProvider } from "./providers/index.js";
 import type { TickerDataProvider } from "./TickerDataProvider.js";
 import { AllTickerMetricKey, isTickersQuery } from "./models.js";
-import { openNodePointCache } from "./sqlite/nodeSqliteCache.js";
+import { createSqlCache } from "./sqlite/engines/sqlCacheFactory.js";
 import { TickerResolverImp } from "./TickerResolver.js";
 
 // A factory-built resolver plus the cache lifecycle hooks Node needs. The
@@ -27,7 +27,7 @@ export async function createTickerResolver(
 	verbose = false,
 ): Promise<ResolverHandle> {
 	const provider = createProvider(source, verbose);
-	const { cache, flush, close } = await openNodePointCache(cachePath);
+	const { cache, flush, close } = await createSqlCache(cachePath);
 	return { resolver: new TickerResolverImp(provider, cache), flush, close };
 }
 
@@ -44,6 +44,6 @@ export async function createOfflineTickerResolver(): Promise<ResolverHandle> {
 			);
 		},
 	} as unknown as TickerDataProvider;
-	const { cache, flush, close } = await openNodePointCache();
+	const { cache, flush, close } = await createSqlCache();
 	return { resolver: new TickerResolverImp(provider, cache), flush, close };
 }

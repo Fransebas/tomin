@@ -1,7 +1,23 @@
+// One point on an equity curve: a value (normalized to 1.0 at the window start)
+// on a given ISO date.
+export interface CurvePoint {
+	date: string;
+	value: number;
+}
+
+// A named equity curve — the portfolio's own, or a benchmark it's compared to.
+export interface NamedCurve {
+	label: string;
+	curve: CurvePoint[];
+}
+
 // The computed back-test: the portfolio's value over time, normalized to 1.0 at
-// the start of the window. Plain data so any renderer can consume it.
+// the start of the window. Plain data so any renderer can consume it. An optional
+// `benchmark` carries a second curve (e.g. VOO) aligned to the same window, so a
+// renderer can overlay the two for a side-by-side comparison.
 export interface BacktestResult {
-	curve: { date: string; value: number }[];
+	curve: CurvePoint[];
+	benchmark?: NamedCurve;
 }
 
 // Turns a result into concrete output — a strategy so one engine can feed many

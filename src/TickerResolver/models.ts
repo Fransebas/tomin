@@ -291,6 +291,8 @@ export type TickersEntry = { key: TickersQuery; value: TickerListing[] };
 
 // Everything a provider can hand back and a cache can be told to store.
 export type WriteEntry = PointEntry | RangeEntry | TickersEntry;
+
+export type BatchEntry = Record<string, WriteEntry[]>;
 // The reserved string query that asks a provider for its whole investable
 // universe (see the `fetch` overload below). Named here so the literal lives in
 // one place — change the wire string once and every provider follows.

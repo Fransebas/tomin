@@ -101,7 +101,12 @@ export function createProvider(
 		}
 		const history = createProvider("local", verbose);
 		const recent = createProvider(recentSource, verbose);
-		return new CombinedPriceTickerDataProvider(history, recent, { verbose });
+		// Batch (price) reads route to Alpaca — the one source with a real batch
+		// endpoint; the per-key feeds above can't batch without burning quota.
+		const batch = createProvider("alpaca", verbose);
+		return new CombinedPriceTickerDataProvider(history, recent, batch, {
+			verbose,
+		});
 	}
 	const spec = PROVIDERS[source];
 	if (!spec) {

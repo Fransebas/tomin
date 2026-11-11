@@ -118,3 +118,144 @@ describe("AlpacaTickerDataProvider", () => {
 		).rejects.toThrow(/universe/);
 	});
 });
+
+// A valid letter-only ticker for index n (assertTicker rejects digits), prefixed
+// so every ticker is >=2 uppercase letters and distinct.
+function tickerFor(n: number): string {
+	let s = "";
+	let x = n + 1;
+	while (x > 0) {
+		s = String.fromCharCode(65 + ((x - 1) % 26)) + s;
+		x = Math.floor((x - 1) / 26);
+	}
+	return "T" + s;
+}
+
+const rangeKey = (ticker: string) =>
+	priceRangeKey(ticker, "price", undefined, undefined, Granularity.Daily);
+
+describe("AlpacaTickerDataProvider.fetchBatch", () => {
+	it("fetches many symbols via the multi-symbol endpoint, one entry per key", async () => {
+		let seenUrl = "";
+		const multiFetch = (async (input: RequestInfo | URL) => {
+			seenUrl = String(input);
+			return new Response(
+				JSON.stringify({
+					bars: {
+						AAPL: [
+							{ t: "2021-01-04T05:00:00Z", c: 10 },
+							{ t: "2021-01-05T05:00:00Z", c: 11 },
+						],
+						MSFT: [{ t: "2021-01-04T05:00:00Z", c: 20 }],
+					},
+					next_page_token: null,
+				}),
+				{ status: 200 },
+			);
+		}) as typeof fetch;
+
+		const provider = new AlpacaTickerDataProvider({
+			apiKeyId: "id",
+			apiSecret: "secret",
+			fetchImpl: multiFetch,
+		});
+		const keys = [rangeKey("AAPL"), rangeKey("MSFT")];
+		const entries = await provider.fetchBatch(keys);
+
+		// One multi-symbol request (symbols comma-joined, URL-encoded).
+		expect(seenUrl).toContain("/v2/stocks/bars?");
+		expect(seenUrl).toContain("symbols=AAPL%2CMSFT");
+
+		expect(entries).toHaveLength(2);
+		expect(entries[0].key).toBe(keys[0]);
+		expect((entries[0].value as PriceBar[]).map((b) => b.date)).toEqual([
+			"2021-01-04",
+			"2021-01-05",
+		]);
+		expect((entries[1].value as PriceBar[]).map((b) => b.date)).toEqual([
+			"2021-01-04",
+		]);
+	});
+
+	it("translates share-class tickers to Alpaca's dotted spelling and back", async () => {
+		let seenUrl = "";
+		const f = (async (input: RequestInfo | URL) => {
+			seenUrl = String(input);
+			return new Response(
+				JSON.stringify({
+					// Alpaca echoes the dotted spelling, not our normalized form.
+					bars: { "BRK.B": [{ t: "2021-01-04T05:00:00Z", c: 300 }] },
+					next_page_token: null,
+				}),
+				{ status: 200 },
+			);
+		}) as typeof fetch;
+
+		const provider = new AlpacaTickerDataProvider({
+			apiKeyId: "id",
+			apiSecret: "secret",
+			fetchImpl: f,
+		});
+		const key = rangeKey("BRK_B");
+		const entries = await provider.fetchBatch([key]);
+
+		// Request carries the dotted symbol (url-encoded "."), not "BRK_B".
+		expect(seenUrl).toContain("symbols=BRK.B");
+		// The response's dotted key is matched back to the BRK_B bucket.
+		expect(entries).toHaveLength(1);
+		expect(entries[0].key).toBe(key);
+		expect((entries[0].value as PriceBar[]).map((b) => b.close)).toEqual([300]);
+	});
+
+	it("accumulates a symbol's bars across pages", async () => {
+		const page1 = {
+			bars: { AAPL: [{ t: "2021-01-04T05:00:00Z", c: 10 }] },
+			next_page_token: "P2",
+		};
+		const page2 = {
+			bars: {
+				AAPL: [{ t: "2021-01-05T05:00:00Z", c: 11 }],
+				MSFT: [{ t: "2021-01-04T05:00:00Z", c: 20 }],
+			},
+			next_page_token: null,
+		};
+		const f = (async (input: RequestInfo | URL) => {
+			const body = String(input).includes("page_token=P2") ? page2 : page1;
+			return new Response(JSON.stringify(body), { status: 200 });
+		}) as typeof fetch;
+
+		const provider = new AlpacaTickerDataProvider({
+			apiKeyId: "id",
+			apiSecret: "secret",
+			fetchImpl: f,
+		});
+		const entries = await provider.fetchBatch([rangeKey("AAPL"), rangeKey("MSFT")]);
+		const aapl = entries.find((e) => e.key.includes("AAPL"))!.value as PriceBar[];
+		const msft = entries.find((e) => e.key.includes("MSFT"))!.value as PriceBar[];
+		expect(aapl.map((b) => b.date)).toEqual(["2021-01-04", "2021-01-05"]);
+		expect(msft.map((b) => b.date)).toEqual(["2021-01-04"]);
+	});
+
+	it("chunks more than 100 symbols into separate requests", async () => {
+		const symbolsSeen: string[][] = [];
+		const f = (async (input: RequestInfo | URL) => {
+			const url = new URL(String(input));
+			symbolsSeen.push((url.searchParams.get("symbols") ?? "").split(","));
+			return new Response(
+				JSON.stringify({ bars: {}, next_page_token: null }),
+				{ status: 200 },
+			);
+		}) as typeof fetch;
+
+		const provider = new AlpacaTickerDataProvider({
+			apiKeyId: "id",
+			apiSecret: "secret",
+			fetchImpl: f,
+		});
+		// 250 distinct tickers -> 3 chunks of 100, 100, 50.
+		const keys = Array.from({ length: 250 }, (_, i) => rangeKey(tickerFor(i)));
+		await provider.fetchBatch(keys);
+
+		expect(symbolsSeen.map((c) => c.length)).toEqual([100, 100, 50]);
+	});
+});

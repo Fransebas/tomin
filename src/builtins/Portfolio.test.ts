@@ -1,0 +1,126 @@
+import { describe, it, expect } from "vitest";
+import { CharStream, CommonTokenStream } from "antlr4";
+import PortfolioScriptLexer from "../generated/PortfolioScriptLexer.js";
+import PortfolioScriptParser from "../generated/PortfolioScriptParser.js";
+import Interpreter from "../Interpreter.js";
+import { openNodePointCache } from "../TickerResolver/sqlite/engines/nodeSqliteCache.js";
+import { TickerResolverImp } from "../TickerResolver/TickerResolver.js";
+import { seedTestTickers } from "../TickerResolver/testFixtures.js";
+import { isTickersQuery, type AllTickerMetricKey } from "../TickerResolver/models.js";
+import type { TickerDataProvider } from "../TickerResolver/TickerDataProvider.js";
+import type { Portfolio } from "./Portfolio.js";
+
+// Interpret a script with a resolver backed by an in-memory cache pre-seeded with
+// the synthetic test universe, so `+`/`++` on a test ETF resolve fully offline (the
+// provider only exists to satisfy the universe query; every fact is a cache hit).
+async function evaluatePortfolio(script: string): Promise<Portfolio> {
+	const provider = {
+		fetch: async (key: AllTickerMetricKey) => {
+			if (isTickersQuery(key)) return [{ key, value: [] }];
+			throw new Error(`test resolver: unexpected provider fetch for ${key}`);
+		},
+	} as unknown as TickerDataProvider;
+	const { cache, flush, close } = await openNodePointCache();
+	await seedTestTickers(cache);
+	const handle = { resolver: new TickerResolverImp(provider, cache), flush, close };
+
+	const chars = new CharStream(script.endsWith("\n") ? script : script + "\n");
+	const lexer = new PortfolioScriptLexer(chars);
+	const tokens = new CommonTokenStream(lexer);
+	const parser = new PortfolioScriptParser(tokens);
+	parser.buildParseTrees = true;
+	const tree = parser.program();
+	const interpreter = await Interpreter.createWithHandle(handle);
+	try {
+		return (await interpreter.visit(tree)) as Portfolio;
+	} finally {
+		interpreter.close();
+	}
+}
+
+// The resolved (flattened) basket as [symbol, weight%] pairs, weights rounded to
+// shrug off floating-point noise (0.3 * 100 isn't exactly 30 in a double).
+async function resolved(portfolio: Portfolio): Promise<[string, number][]> {
+	const positions = await portfolio.getHoldings();
+	return positions.map((position) => [
+		position.symbol,
+		Math.round(position.weight.getValue() * 1e6) / 1e6,
+	]);
+}
+
+// TEST_ETF_A holds the first five stocks at 30/25/20/15/10 (see testFixtures).
+describe("Portfolio: adding an ETF with + vs ++", () => {
+	it("+ keeps the ETF as a single whole position (not expanded)", async () => {
+		const portfolio = await evaluatePortfolio("+ TEST_ETF_A, 100%");
+		expect(await resolved(portfolio)).toEqual([["TEST_ETF_A", 100]]);
+	});
+
+	it("++ expands the ETF into its weighted constituents", async () => {
+		const portfolio = await evaluatePortfolio("++ TEST_ETF_A, 100%");
+		expect(await resolved(portfolio)).toEqual([
+			["TEST_STOCK_A", 30],
+			["TEST_STOCK_B", 25],
+			["TEST_STOCK_C", 20],
+			["TEST_STOCK_D", 15],
+			["TEST_STOCK_E", 10],
+		]);
+	});
+
+	it("++ at a partial weight scales every constituent", async () => {
+		const portfolio = await evaluatePortfolio("++ TEST_ETF_A, 10%");
+		expect(await resolved(portfolio)).toEqual([
+			["TEST_STOCK_A", 3],
+			["TEST_STOCK_B", 2.5],
+			["TEST_STOCK_C", 2],
+			["TEST_STOCK_D", 1.5],
+			["TEST_STOCK_E", 1],
+		]);
+	});
+
+	it("+ and ++ of the same ETF coexist: the whole fund plus its expanded basket", async () => {
+		const portfolio = await evaluatePortfolio("+ TEST_ETF_A, 90%\n++ TEST_ETF_A, 10%");
+		expect(await resolved(portfolio)).toEqual([
+			["TEST_ETF_A", 90],
+			["TEST_STOCK_A", 3],
+			["TEST_STOCK_B", 2.5],
+			["TEST_STOCK_C", 2],
+			["TEST_STOCK_D", 1.5],
+			["TEST_STOCK_E", 1],
+		]);
+	});
+
+	it("the reduced table shows a ++ ETF as one row, while the resolved table expands it", async () => {
+		const portfolio = await evaluatePortfolio("++ TEST_ETF_A, 100%");
+		expect(portfolio.toReducedTable().rows).toHaveLength(1);
+		expect(portfolio.toReducedTable().rows[0]).toContain("TEST_ETF_A");
+		expect(portfolio.toTable().rows).toHaveLength(5);
+	});
+});
+
+// The back-test consumes topLevelHoldings(): a ++ fund stays one priced symbol,
+// and a ~ carve-out is a negative leg — never the flattened basket. (TEST_ETF_A
+// holds TEST_STOCK_A at 30%, so carving it ALL% leaves a -30% offset.)
+describe("Portfolio.topLevelHoldings", () => {
+	const topLevel = (portfolio: Portfolio): [string, number][] =>
+		portfolio
+			.topLevelHoldings()
+			.map((position) => [
+				position.symbol,
+				Math.round(position.weight.getValue() * 1e6) / 1e6,
+			]);
+
+	it("keeps a ++ fund whole instead of expanding it", async () => {
+		const portfolio = await evaluatePortfolio("++ TEST_ETF_A, 100%");
+		expect(topLevel(portfolio)).toEqual([["TEST_ETF_A", 100]]);
+	});
+
+	it("carries a ~ carve-out as a negative leg beside the whole fund", async () => {
+		const portfolio = await evaluatePortfolio(
+			"++ TEST_ETF_A, 100%\n~ TEST_STOCK_A, ALL%",
+		);
+		expect(topLevel(portfolio)).toEqual([
+			["TEST_STOCK_A", -30],
+			["TEST_ETF_A", 100],
+		]);
+	});
+});
