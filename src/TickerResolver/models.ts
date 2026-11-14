@@ -215,6 +215,61 @@ export type PriceBar = {
 	volume?: number;
 };
 
+// The price fields of a PriceBar — everything but `date` and `volume` (a volume
+// is a share count, not a price, so it doesn't combine like one). `close` is the
+// only one that's always present.
+export const PRICE_FIELDS = ["open", "high", "low", "close", "adjClose"] as const;
+export type PriceField = (typeof PRICE_FIELDS)[number];
+
+// Field-wise arithmetic over two PriceBars: the op runs on each price field the
+// two bars share, so callers can treat a bar as a vector of prices. Only fields
+// present on BOTH sides survive (intersection) — a field missing on either side
+// is dropped rather than invented, so e.g. subtracting a full bar from a
+// close-only one yields a close-only result, never a phantom `open`. `close` is
+// required by the type, so both inputs have it and the result always does too.
+// `volume` is dropped and `date` is taken from `a`.
+function combineBars(
+	a: PriceBar,
+	b: PriceBar,
+	op: (x: number, y: number) => number,
+): PriceBar {
+	const out = { date: a.date } as PriceBar;
+	for (const f of PRICE_FIELDS) {
+		const av = a[f];
+		const bv = b[f];
+		if (av === undefined || bv === undefined) continue;
+		out[f] = op(av, bv);
+	}
+	return out;
+}
+
+export function addBars(a: PriceBar, b: PriceBar): PriceBar {
+	return combineBars(a, b, (x, y) => x + y);
+}
+
+export function subtractBars(a: PriceBar, b: PriceBar): PriceBar {
+	return combineBars(a, b, (x, y) => x - y);
+}
+
+export function multiplyBars(a: PriceBar, b: PriceBar): PriceBar {
+	return combineBars(a, b, (x, y) => x * y);
+}
+
+export function divideBars(a: PriceBar, b: PriceBar): PriceBar {
+	return combineBars(a, b, (x, y) => x / y);
+}
+
+// Scale every price field of a bar by a scalar — the "multiply a PriceBar"
+// operation (e.g. weighting a holding's return, or renormalizing a curve).
+export function scaleBar(bar: PriceBar, factor: number): PriceBar {
+	const out = { date: bar.date } as PriceBar;
+	for (const f of PRICE_FIELDS) {
+		const v = bar[f];
+		if (v !== undefined) out[f] = v * factor;
+	}
+	return out;
+}
+
 export type AllTickerMetricKey = PointTickerMetricKey | RangedTickerMetricKey | TickersQuery;
 // ---- Key kind guards ----
 // The `@` prefix is the single runtime witness of a ranged key (see

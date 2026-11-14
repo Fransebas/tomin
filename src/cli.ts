@@ -10,6 +10,7 @@ import type {
 import { createTickerResolver } from "./TickerResolver/createResolver.js";
 import {
 	AllTickerMetricKey,
+	divideBars,
 	PointTickerMetricKey,
 	RangedTickerMetricKey, isRangedKey,
 	isTickersQuery,
@@ -30,7 +31,7 @@ import { createTickerResolver as createResolverHandle } from "./TickerResolver/c
 import { BacktestCalculator } from "./backtest/BacktestCalculator.js";
 import { NaiveBacktestCalculator } from "./backtest/NaiveBacktestCalculator.js";
 import { TerminalBacktestRenderer } from "./backtest/TerminalBacktestRenderer.js";
-import type { CurvePoint } from "./backtest/types.js";
+import type { BacktestResult, CurvePoint } from "./backtest/types.js";
 import { Portfolio } from "./builtins/Portfolio.js";
 import { Position } from "./builtins/Position.js";
 import { Percentage } from "./models/Percentage.js";
@@ -78,8 +79,9 @@ function fail(message: string): never {
 // the chart knobs (it draws a back-test graph by default); the others ignore them.
 type RunOptions = ResolverOptions;
 
-// `run` extends the base with the chart options plus a toggle to suppress it.
-type RunScriptOptions = RunOptions & ChartOptions & { graph: boolean };
+// `run` extends the base with the chart options plus a toggle to suppress it,
+// and a `--json` flag to emit the result (a portfolio's holdings) as JSON.
+type RunScriptOptions = RunOptions & ChartOptions & { graph: boolean; json: boolean };
 
 async function runScript(script: string, opts: RunScriptOptions): Promise<void> {
 	// The grammar terminates statements with NEWLINE; guarantee a trailing one
@@ -90,6 +92,26 @@ async function runScript(script: string, opts: RunScriptOptions): Promise<void> 
 	const interpreter = await Interpreter.createWithHandle(handle);
 	try {
 		const value = await interpreter.interpret(parsed.tree);
+		// `--json` emits the result as structured data instead of the formatted
+		// table + chart, so it can be piped. For a portfolio this mirrors the text
+		// path: the resolved holdings, plus the back-test result under `backtest`
+		// (omitted when `--no-graph` is passed, just as the chart would be).
+		if (opts.json) {
+			const json = await resultToJson(value);
+			if (
+				opts.graph &&
+				value instanceof Portfolio &&
+				value.topLevelHoldings().length > 0
+			) {
+				(json as Record<string, unknown>).backtest = await backtestPortfolio(
+					value,
+					handle.resolver,
+					opts,
+				);
+			}
+			console.log(JSON.stringify(json, null, 2));
+			return;
+		}
 		if (value !== null && value !== undefined) {
 			console.log(formatResult(value));
 		}
@@ -107,6 +129,27 @@ async function runScript(script: string, opts: RunScriptOptions): Promise<void> 
 		handle.flush();
 		handle.close();
 	}
+}
+
+// Render an interpreter result as plain JSON-able data for `--json`. A Portfolio
+// becomes its resolved basket — every fund expanded into its scaled stocks — as
+// a `{ name, holdings: [{ symbol, name, weight }] }` object, where `weight` is the
+// allocation in percentage points (30 for 30%). Anything else (a bare number, a
+// Percentage) is returned as-is for JSON.stringify to handle.
+async function resultToJson(value: unknown): Promise<unknown> {
+	if (value instanceof Portfolio) {
+		const holdings = await value.getHoldings();
+		return {
+			name: value.portfolioName,
+			holdings: holdings.map((position) => ({
+				symbol: position.symbol,
+				name: position.name ?? null,
+				weight: position.weight.getValue(),
+			})),
+		};
+	}
+	if (value instanceof Percentage) return value.getValue();
+	return value ?? null;
 }
 
 // Render an interpreter result for the terminal. A type with its own toString
@@ -557,29 +600,26 @@ type ChartOptions = {
 	benchmark: string | false;
 };
 
-type BacktestOptions = RunOptions & ChartOptions;
+type BacktestOptions = RunOptions & ChartOptions & { json: boolean };
 
 // Resolver type without naming a new import: whatever createResolverHandle hands
 // back as `.resolver` (also what the back-test calculators take).
 type Resolver = Awaited<ReturnType<typeof createResolverHandle>>["resolver"];
 
-// Back-test a portfolio's basket and render its equity curve for the terminal.
-// Given a portfolio and the resolver that priced it, this is the whole chart:
-// the calculator reuses the resolver for raw price series (bypassing the
-// interpreter's hydration, as it wants bare numbers), then an optional benchmark
-// is overlaid and the result is drawn. `run` and `backtest` both feed a portfolio
-// through here so the chart is identical. See NaiveBacktestCalculator and
-// TerminalBacktestRenderer.
-async function chartPortfolio(
+// Back-test a portfolio's basket into a BacktestResult. Given a portfolio and the
+// resolver that priced it, the calculator reuses the resolver for raw price series
+// (bypassing the interpreter's hydration, as it wants bare numbers), then an
+// optional benchmark is overlaid: priced on its own as a single-name back-test,
+// clipped to the shared window and renormalized to 1.0 at the common start so the
+// lines are comparable. Plain data so a caller can render it or emit it as JSON.
+// See NaiveBacktestCalculator.
+async function backtestPortfolio(
 	portfolio: Portfolio,
 	resolver: Resolver,
 	opts: ChartOptions,
-): Promise<string> {
+): Promise<BacktestResult> {
 	const result = await new BacktestCalculator(resolver).run(portfolio);
 
-	// Overlay a benchmark (default VOO) for comparison: price it on its own as a
-	// single-name back-test, then clip both curves to their shared window and
-	// renormalize each to 1.0 at the common start so the lines are comparable.
 	if (opts.benchmark && result.curve.length > 0) {
 		const bench = await new NaiveBacktestCalculator(resolver).run([
 			new Position(opts.benchmark, new Percentage(100)),
@@ -593,6 +633,18 @@ async function chartPortfolio(
 		}
 	}
 
+	return result;
+}
+
+// Back-test a portfolio and render its equity curve as a terminal chart. `run` and
+// `backtest` both feed a portfolio through here so the chart is identical. See
+// TerminalBacktestRenderer.
+async function chartPortfolio(
+	portfolio: Portfolio,
+	resolver: Resolver,
+	opts: ChartOptions,
+): Promise<string> {
+	const result = await backtestPortfolio(portfolio, resolver, opts);
 	const renderer = new TerminalBacktestRenderer({
 		width: opts.width,
 		height: opts.height,
@@ -614,7 +666,12 @@ async function cmdBacktest(file: string, opts: BacktestOptions): Promise<void> {
 		if (!(value instanceof Portfolio) || value.topLevelHoldings().length === 0) {
 			fail("script did not evaluate to a portfolio with holdings to back-test");
 		}
-		console.log(await chartPortfolio(value, handle.resolver, opts));
+		if (opts.json) {
+			const result = await backtestPortfolio(value, handle.resolver, opts);
+			console.log(JSON.stringify(result, null, 2));
+		} else {
+			console.log(await chartPortfolio(value, handle.resolver, opts));
+		}
 	} finally {
 		handle.flush();
 		handle.close();
@@ -635,7 +692,7 @@ function alignCurves(a: CurvePoint[], b: CurvePoint[]): [CurvePoint[], CurvePoin
 		const window = curve.filter((p) => p.date >= start && p.date <= end);
 		if (window.length === 0) return window;
 		const base = window[0].value;
-		return window.map((p) => ({ date: p.date, value: p.value / base }));
+		return window.map((p) => ({ date: p.date, value: divideBars(p.value, base) }));
 	};
 
 	return [clip(a), clip(b)];
@@ -878,7 +935,8 @@ withChartOptions(
 			.command("run")
 			.description("Parse and interpret a PortfolioScript file, then chart its portfolio's back-tested equity curve")
 			.argument("<file>", "PortfolioScript file to run")
-			.option("--no-graph", "Skip the back-test chart; just print the result"),
+			.option("--no-graph", "Skip the back-test chart; just print the result")
+			.addOption(jsonOption("Print the result (a portfolio's resolved holdings) as JSON instead of a table + chart")),
 	),
 ).action((file: string, opts: RunScriptOptions) =>
 	runScript(readFileSync(file, "utf8"), opts),
@@ -889,7 +947,8 @@ withChartOptions(
 		program
 			.command("backtest")
 			.description("Interpret a script to a portfolio, then chart its back-tested equity curve")
-			.argument("<file>", "PortfolioScript file whose portfolio to back-test"),
+			.argument("<file>", "PortfolioScript file whose portfolio to back-test")
+			.addOption(jsonOption("Print the raw back-test result (equity curve + benchmark) as JSON instead of a chart")),
 	),
 ).action((file: string, opts: BacktestOptions) => cmdBacktest(file, opts));
 
@@ -901,7 +960,7 @@ withRunOptions(
 ).action((script: string, opts: RunOptions) =>
 	// `eval` keeps the bare print-the-result behavior: no chart (graph off makes
 	// the chart knobs irrelevant).
-	runScript(script, { ...opts, graph: false, width: 0, height: 0, benchmark: false }),
+	runScript(script, { ...opts, graph: false, width: 0, height: 0, benchmark: false, json: false }),
 );
 
 withRunOptions(

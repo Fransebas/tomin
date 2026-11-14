@@ -104,12 +104,43 @@ export function scrollTable(opts: ScrollTableOptions): Promise<void> {
 		input.setRawMode(true);
 		input.resume();
 
-		const cleanup = () => {
+		// Restore the terminal to the state we found it in. Idempotent: the first
+		// call does the work, later calls (e.g. the exit safety net firing after a
+		// clean quit) are no-ops. Touches only terminal state, never `resolve`, so
+		// it is safe to run from a signal/exit handler where the promise is moot.
+		let restored = false;
+		const restore = () => {
+			if (restored) return;
+			restored = true;
 			input.removeListener("keypress", onKey);
-			input.setRawMode(wasRaw);
+			try {
+				input.setRawMode(wasRaw);
+			} catch {
+				// stdin may already be torn down during exit; nothing more to do.
+			}
 			for (const listener of prevKeypress) {
 				input.on("keypress", listener as (...args: unknown[]) => void);
 			}
+			for (const [event, handler] of safetyNet) {
+				process.removeListener(event, handler);
+			}
+		};
+
+		// Safety net: if the process is torn down while the pager owns the terminal
+		// (SIGINT/SIGTERM/SIGHUP, or a plain exit), restore raw mode so the user's
+		// shell isn't left dead. Removed again in `restore` once we exit cleanly.
+		const safetyNet: [NodeJS.Signals | "exit", () => void][] = [
+			["exit", restore],
+			["SIGINT", () => { restore(); process.exit(130); }],
+			["SIGTERM", () => { restore(); process.exit(143); }],
+			["SIGHUP", () => { restore(); process.exit(129); }],
+		];
+		for (const [event, handler] of safetyNet) {
+			process.on(event, handler);
+		}
+
+		const cleanup = () => {
+			restore();
 			resolve();
 		};
 

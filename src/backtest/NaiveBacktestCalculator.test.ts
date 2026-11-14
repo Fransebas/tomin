@@ -52,21 +52,23 @@ describe("NaiveBacktestCalculator", () => {
 			"2021-01-05",
 			"2021-01-06",
 		]);
-		expect(curve[0].value).toBeCloseTo(1);
-		expect(curve[1].value).toBeCloseTo(1.1);
-		expect(curve[2].value).toBeCloseTo(1.21);
+		expect(curve[0].value.close).toBeCloseTo(1);
+		expect(curve[1].value.close).toBeCloseTo(1.1);
+		expect(curve[2].value.close).toBeCloseTo(1.21);
 	});
 
-	it("prefers adjClose over the raw close when computing returns", async () => {
+	it("compounds each price field on its own series", async () => {
 		const calc = new NaiveBacktestCalculator(
 			fakeResolver({
-				// Raw close is flat (100 -> 100); adjusted close rises 10%, so the return
-				// must come from adjClose, not close.
+				// Raw close is flat (100 -> 100); adjusted close rises 10%. Each field
+				// tracks independently, so the candle carries a flat close and a +10%
+				// adjClose — the renderer later picks adjClose as the line it draws.
 				VOO: [bar("2021-01-04", 100, 50), bar("2021-01-05", 100, 55)],
 			}),
 		);
 		const { curve } = await calc.run([position("VOO", 100)]);
-		expect(curve[1].value).toBeCloseTo(1.1);
+		expect(curve[1].value.close).toBeCloseTo(1.0);
+		expect(curve[1].value.adjClose).toBeCloseTo(1.1);
 	});
 
 	it("blends two holdings by weight", async () => {
@@ -78,7 +80,7 @@ describe("NaiveBacktestCalculator", () => {
 			}),
 		);
 		const { curve } = await calc.run([position("A", 50), position("B", 50)]);
-		expect(curve[1].value).toBeCloseTo(1.15);
+		expect(curve[1].value.close).toBeCloseTo(1.15);
 	});
 
 	it("renormalizes surviving weights when a holding has no bar that day", async () => {
@@ -92,10 +94,10 @@ describe("NaiveBacktestCalculator", () => {
 		);
 		const { curve } = await calc.run([position("A", 50), position("B", 50)]);
 		// Day 2: only A present, +10% rescaled to full weight.
-		expect(curve[1].value).toBeCloseTo(1.1);
+		expect(curve[1].value.close).toBeCloseTo(1.1);
 		// Day 3: A measured from its last bar (110 -> 120), B bridges 100 -> 100 (flat).
 		// Blended: 0.5*(120/110-1) + 0.5*0, then /1.0 -> ~0.04545, compounded onto 1.1.
-		expect(curve[2].value).toBeCloseTo(1.15);
+		expect(curve[2].value.close).toBeCloseTo(1.15);
 	});
 
 	it("bridges a gap by measuring return from the last date the holding traded", async () => {
@@ -108,6 +110,6 @@ describe("NaiveBacktestCalculator", () => {
 		);
 		const { curve } = await calc.run([position("A", 100)]);
 		expect(curve.map((p) => p.date)).toEqual(["2021-01-04", "2021-01-06"]);
-		expect(curve[1].value).toBeCloseTo(1.21);
+		expect(curve[1].value.close).toBeCloseTo(1.21);
 	});
 });

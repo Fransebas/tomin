@@ -1,8 +1,13 @@
-// One point on an equity curve: a value (normalized to 1.0 at the window start)
-// on a given ISO date.
+import type { PriceBar } from "../TickerResolver/models";
+
+// One point on an equity curve: a candle (each OHLC field normalized to 1.0 at
+// the window start) on a given ISO date. The portfolio's value is carried as a
+// PriceBar — the same model as a raw price series — so each field compounds its
+// own series and a renderer can draw a candlestick, or just read `adjClose ??
+// close` for a single line.
 export interface CurvePoint {
 	date: string;
-	value: number;
+	value: PriceBar;
 }
 
 // A named equity curve — the portfolio's own, or a benchmark it's compared to.

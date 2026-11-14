@@ -1,3 +1,4 @@
+import type { PriceBar } from "../TickerResolver/models";
 import type { BacktestRenderer, BacktestResult, CurvePoint } from "./types";
 
 // Renders a back-test's equity curve for the terminal: a block of summary stats
@@ -68,7 +69,7 @@ export class TerminalBacktestRenderer implements BacktestRenderer {
 		if (curve.length === 1) {
 			// One bar can't form a curve; report the single point plainly.
 			const only = curve[0];
-			return `${only.date}  value ${only.value.toFixed(4)} (need ≥2 bars to chart)`;
+			return `${only.date}  value ${barValue(only.value).toFixed(4)} (need ≥2 bars to chart)`;
 		}
 
 		const series: Series[] = [{ label: "Portfolio", curve, colorIndex: 0 }];
@@ -102,8 +103,8 @@ export class TerminalBacktestRenderer implements BacktestRenderer {
 			first,
 			last,
 			bars: curve.length,
-			totalReturn: last.value / first.value - 1,
-			cagr: years > 0 ? (last.value / first.value) ** (1 / years) - 1 : null,
+			totalReturn: barValue(last.value) / barValue(first.value) - 1,
+			cagr: years > 0 ? (barValue(last.value) / barValue(first.value)) ** (1 / years) - 1 : null,
 			maxDrawdown: this.maxDrawdown(curve),
 		};
 	}
@@ -117,7 +118,7 @@ export class TerminalBacktestRenderer implements BacktestRenderer {
 
 		const rows: [string, (s: CurveStats) => string][] = [
 			["Period", (s) => `${s.first.date} → ${s.last.date}  (${s.bars} bars)`],
-			["Start / End", (s) => `${s.first.value.toFixed(4)} → ${s.last.value.toFixed(4)}`],
+			["Start / End", (s) => `${barValue(s.first.value).toFixed(4)} → ${barValue(s.last.value).toFixed(4)}`],
 			["Total return", (s) => signedPct(s.totalReturn)],
 			["Annualized (CAGR)", (s) => (s.cagr === null ? "n/a (<1 day)" : signedPct(s.cagr))],
 			["Max drawdown", (s) => signedPct(-s.maxDrawdown)],
@@ -154,10 +155,11 @@ export class TerminalBacktestRenderer implements BacktestRenderer {
 	}
 
 	// Worst drop from a running peak, as a positive fraction (0.2 = −20%).
-	private maxDrawdown(curve: { value: number }[]): number {
+	private maxDrawdown(curve: CurvePoint[]): number {
 		let peak = -Infinity;
 		let worst = 0;
-		for (const { value } of curve) {
+		for (const point of curve) {
+			const value = barValue(point.value);
 			if (value > peak) peak = value;
 			const dd = 1 - value / peak;
 			if (dd > worst) worst = dd;
@@ -180,7 +182,7 @@ export class TerminalBacktestRenderer implements BacktestRenderer {
 		const dotH = this.height * 4;
 
 		// Shared y-range over every point of every series.
-		const allValues = series.flatMap((s) => s.curve.map((p) => p.value));
+		const allValues = series.flatMap((s) => s.curve.map((p) => barValue(p.value)));
 		let min = Math.min(...allValues);
 		let max = Math.max(...allValues);
 		if (min === max) {
@@ -202,10 +204,11 @@ export class TerminalBacktestRenderer implements BacktestRenderer {
 
 		series.forEach((s, si) => {
 			const times = s.curve.map((p) => Date.parse(p.date));
+			const values = s.curve.map((p) => barValue(p.value));
 			const colRow: number[] = [];
 			for (let col = 0; col < dotW; col++) {
 				const t = tMin + (col / (dotW - 1)) * (tMax - tMin);
-				const v = valueAtTime(s.curve, times, t);
+				const v = valueAtTime(values, times, t);
 				const norm = (v - min) / (max - min);
 				colRow[col] = Math.min(dotH - 1, Math.max(0, Math.round((1 - norm) * (dotH - 1))));
 			}
@@ -278,19 +281,26 @@ export class TerminalBacktestRenderer implements BacktestRenderer {
 	}
 }
 
-// Linearly interpolate a curve's value at time `t` (ms). `times` is the
-// precomputed Date.parse of each point. Clamps to the endpoints outside the
-// curve's own range so a series shorter than the shared axis just flat-lines.
-function valueAtTime(curve: CurvePoint[], times: number[], t: number): number {
-	if (t <= times[0]) return curve[0].value;
+// The single scalar the line chart draws for a candle: the adjusted close when
+// present, else the raw close — the same preference the calculator's blend uses.
+function barValue(bar: PriceBar): number {
+	return bar.adjClose ?? bar.close;
+}
+
+// Linearly interpolate a series' value at time `t` (ms). `values` and `times`
+// are the precomputed per-point value and Date.parse, index-aligned. Clamps to
+// the endpoints outside the curve's own range so a series shorter than the
+// shared axis just flat-lines.
+function valueAtTime(values: number[], times: number[], t: number): number {
+	if (t <= times[0]) return values[0];
 	const n = times.length;
-	if (t >= times[n - 1]) return curve[n - 1].value;
+	if (t >= times[n - 1]) return values[n - 1];
 	let i = 0;
 	while (i < n - 1 && times[i + 1] < t) i++;
 	const t0 = times[i];
 	const t1 = times[i + 1];
 	const frac = t1 === t0 ? 0 : (t - t0) / (t1 - t0);
-	return curve[i].value + (curve[i + 1].value - curve[i].value) * frac;
+	return values[i] + (values[i + 1] - values[i]) * frac;
 }
 
 // The YYYY-MM-DD part of a timestamp, for axis labels.

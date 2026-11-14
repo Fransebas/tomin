@@ -5,10 +5,11 @@ import type { BacktestResult, CurvePoint } from "./types";
 function curve(values: number[], startISO = "2021-01-04"): CurvePoint[] {
 	const start = Date.parse(startISO);
 	const day = 24 * 60 * 60 * 1000;
-	return values.map((value, i) => ({
-		date: new Date(start + i * day).toISOString().slice(0, 10),
-		value,
-	}));
+	return values.map((value, i) => {
+		const date = new Date(start + i * day).toISOString().slice(0, 10);
+		// The renderer reads a candle's `adjClose ?? close`; a close-only bar suffices.
+		return { date, value: { date, close: value } };
+	});
 }
 
 // color: false keeps the output plain so assertions don't fight ANSI escapes.

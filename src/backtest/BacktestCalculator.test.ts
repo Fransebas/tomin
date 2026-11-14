@@ -70,8 +70,8 @@ describe("BacktestCalculator (smart)", () => {
 				new Position("C", new Percentage(-20)), // `~ C` stored as a negative leg
 			]),
 		);
-		expect(curve[0].value).toBeCloseTo(1);
-		expect(curve[1].value).toBeCloseTo(1.0625);
+		expect(curve[0].value.close).toBeCloseTo(1);
+		expect(curve[1].value.close).toBeCloseTo(1.0625);
 	});
 
 	it("returns an empty curve for a portfolio with no holdings", async () => {
