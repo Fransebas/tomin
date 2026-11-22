@@ -5,7 +5,7 @@
 // cross this boundary: parse.ts has already distilled every error into the bare
 // labels we humanize here.
 
-import type { ParseError, TickerRef } from "./parse.js";
+import type { ParseError } from "./parse.js";
 
 // How an offending/expected token type reads in prose. Keyed by the symbolic
 // names parse.ts emits for the token *classes* (the ones with no fixed text);
@@ -110,11 +110,11 @@ function hintFor(error: ParseError, sourceLine: string): string | null {
 //     2 | AAPL 30
 //       |      ^^ <annotation>
 //
-// Shared by the syntax-error and unknown-ticker renderers so both point a caret
-// the same way; only the annotation after it differs. `column` is 0-based and
-// clamped into the line so a caret for an end-of-line token doesn't run off into
-// empty space; `caretWidth` is floored at 1.
-function sourceFrame(
+// Shared by the syntax-error renderer and the validation diagnostic renderer
+// (validation/format.ts) so every caret is drawn the same way; only the annotation
+// after it differs. `column` is 0-based and clamped into the line so a caret for an
+// end-of-line token doesn't run off into empty space; `caretWidth` is floored at 1.
+export function sourceFrame(
 	sourceLine: string,
 	line: number,
 	column: number,
@@ -188,42 +188,9 @@ export function formatParseErrors(
 	return [header, "", ...interleaveBlank(blocks)].join("\n");
 }
 
-// Render every unknown-ticker reference into one string, mirroring
-// formatParseErrors: a count header followed by a blank-line-separated frame per
-// reference, each pointing a caret at the symbol and noting it isn't in the
-// universe. These are semantic errors (the script parsed fine) surfaced by the
-// `validate` command, which — unlike `compile` — loads the ticker universe.
-// Returns "" when there's nothing to report.
-export function formatUnknownTickers(
-	tickers: TickerRef[],
-	source: string,
-	fileName?: string,
-): string {
-	if (tickers.length === 0) return "";
-	const lines = source.split("\n");
-	const header = `${tickers.length} unknown ticker${
-		tickers.length === 1 ? "" : "s"
-	}${fileName ? ` in ${fileName}` : ""}:`;
-	const blocks = tickers.map((t) => {
-		const where = fileName
-			? `${fileName}:${t.line}:${t.column + 1}`
-			: `${t.line}:${t.column + 1}`;
-		const sourceLine = lines[t.line - 1] ?? "";
-		const frame = sourceFrame(
-			sourceLine,
-			t.line,
-			t.column,
-			t.symbol.length,
-			`unknown ticker '${t.symbol}'`,
-		);
-		const note = `  '${t.symbol}' isn't in the ticker universe — check the symbol, or fetch/seed it into the cache first.`;
-		return [where, frame, note].join("\n");
-	});
-	return [header, "", ...interleaveBlank(blocks)].join("\n");
-}
-
-// Join blocks with a blank line between them (but not a trailing one).
-function interleaveBlank(blocks: string[]): string[] {
+// Join blocks with a blank line between them (but not a trailing one). Shared with
+// the validation diagnostic renderer (validation/format.ts).
+export function interleaveBlank(blocks: string[]): string[] {
 	const out: string[] = [];
 	blocks.forEach((block, i) => {
 		if (i > 0) out.push("");

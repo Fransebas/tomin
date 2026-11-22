@@ -37,8 +37,9 @@ import { Position } from "./builtins/Position.js";
 import { Percentage } from "./models/Percentage.js";
 import TickerDataCollector from "./TickerDataCollector.js";
 import { isPageable, scrollTable } from "./pager.js";
-import { collectTickers, compile, describeTokens, describeTree, parse } from "./parse.js";
-import { formatParseErrors, formatUnknownTickers } from "./parseErrors.js";
+import { compile, describeTokens, describeTree, parse } from "./parse.js";
+import { formatParseErrors } from "./parseErrors.js";
+import { createDefaultValidator, formatDiagnostics } from "./validation/index.js";
 
 // Load a project-root .env (git-ignored) so FMP_API_KEY and friends can live in
 // a file instead of the shell. Anything already in the real environment wins.
@@ -329,7 +330,7 @@ async function cmdValidate(
 		if (opts.json) {
 			console.log(
 				JSON.stringify(
-					{ ok: false, errors: parsed.errors, unknownTickers: [] },
+					{ ok: false, errors: parsed.errors, diagnostics: [] },
 					null,
 					2,
 				),
@@ -349,14 +350,20 @@ async function cmdValidate(
 		const { listing } = await resolver.get(TICKERS_QUERY);
 		flush();
 		const universe = new Set(listing.map((l) => l.symbol));
-		const unknown = collectTickers(parsed).filter(
-			(ref) => !universe.has(ref.symbol),
-		);
+		// Run the validation framework's rule set over the parsed script. The
+		// universe is loaded here (the rules stay free of data access) and passed
+		// in; today the only rule is the unknown-ticker check, but new rules become
+		// active through createDefaultValidator without touching this command.
+		const diagnostics = await createDefaultValidator().run({
+			parsed,
+			source,
+			universe,
+		});
 
-		if (unknown.length === 0) {
+		if (diagnostics.length === 0) {
 			if (opts.json) {
 				console.log(
-					JSON.stringify({ ok: true, errors: [], unknownTickers: [] }, null, 2),
+					JSON.stringify({ ok: true, errors: [], diagnostics: [] }, null, 2),
 				);
 			} else {
 				console.log(`${file}: ok`);
@@ -365,14 +372,10 @@ async function cmdValidate(
 		}
 		if (opts.json) {
 			console.log(
-				JSON.stringify(
-					{ ok: false, errors: [], unknownTickers: unknown },
-					null,
-					2,
-				),
+				JSON.stringify({ ok: false, errors: [], diagnostics }, null, 2),
 			);
 		} else {
-			console.error(formatUnknownTickers(unknown, source, file));
+			console.error(formatDiagnostics(diagnostics, source, file));
 		}
 		process.exit(1);
 	} finally {
@@ -1146,7 +1149,7 @@ withRunOptions(
 		.alias("lint")
 		.description("Check a script for syntax errors AND unknown tickers (loads the universe)")
 		.argument("<file>", "PortfolioScript file to validate")
-		.addOption(jsonOption("Print the result ({ ok, errors, unknownTickers }) as JSON")),
+		.addOption(jsonOption("Print the result ({ ok, errors, diagnostics }) as JSON")),
 )
 	.action((file: string, opts: ValidateOptions) => cmdValidate(file, opts))
 	.addHelpText(
