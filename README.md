@@ -91,6 +91,44 @@ import { EtfMaker } from "etfMaker";
 const etf = await EtfMaker.create(/* resolver options */);
 ```
 
+## Language notes
+
+### Variable scoping
+
+PortfolioScript has a single, flat (global) scope: a variable assigned with
+`name = expr` lives for the rest of the script. There is one deliberate
+exception.
+
+#### `for each` loop variables are scoped to the loop
+
+The loop variable in `for each x in ... : ... end` is **local to the loop**: it
+does not exist before the loop and is removed again once the loop finishes, so
+it never leaks its last value into the surrounding script. This mirrors how
+`for (let x ...)` behaves in JavaScript, Rust, and C++, even though every other
+binding here is global.
+
+To keep this unambiguous, the loop variable's name must be **free** when the
+loop starts — reusing the name of an existing variable (or a builtin) is an
+error rather than a silent shadow:
+
+```
+total = 0
+for each total in HOLDINGS:   // error: 'total' is already defined
+  ...
+end
+```
+
+Two consequences follow from the "must be free" rule:
+
+- Sequential loops may reuse the same loop-variable name freely, because each
+  loop cleans the name up when it ends.
+- Nested loops may **not** reuse the same name — the inner loop sees the outer
+  loop's variable as still-live and errors. Use distinct names when nesting.
+
+Because other variables are global, a name behaves differently depending on how
+it was introduced: `for each t ...` leaves no `t` behind, whereas `t = 3`
+persists. That asymmetry is intentional.
+
 ## Development
 
 See [CLAUDE.md](./CLAUDE.md) for the grammar workflow, the dev CLI, and the

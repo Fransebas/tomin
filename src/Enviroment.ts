@@ -13,6 +13,13 @@ export class Enviroment {
 		});
 	}
 
+	remove(name: string) {
+		if (!this.values.has(name)) {
+			throw new Error(`Constant '${name}' does not exist`);
+		}
+		this.values.delete(name);
+	}
+
 	has(name: string): boolean {
 		return this.values.has(name);
 	}

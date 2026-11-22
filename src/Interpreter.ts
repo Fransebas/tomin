@@ -192,6 +192,7 @@ export default class Interpreter extends PortfolioScriptVisitor<Promise<Value>> 
 
 	visitFor_statement = async (ctx: For_statementContext): Promise<Value> => {
 		let variable = ctx.IDENTIFIER().getText();
+		// Loop variables are only to be used inside of the loop.
 		if (this.globalEnviroment.has(variable)) {
 			throw new Error(`Variable '${variable}' for loop already defined`);
 		}
@@ -200,11 +201,17 @@ export default class Interpreter extends PortfolioScriptVisitor<Promise<Value>> 
 		if (!isIterable(iterableExpression)) {
 			throw new Error(`Expression in for loop is not iterable`);
 		}
-		for (let iterableValue of await iterableExpression.toIterable()) {
-			// Rebind the loop variable each iteration; it is not a constant
-			// because we redefine it every pass over the sequence.
-			this.globalEnviroment.define(variable, iterableValue);
-			await this.visit(ctx.block());
+
+		try {
+			for (let iterableValue of await iterableExpression.toIterable()) {
+				// Rebind the loop variable each iteration; it is not a constant
+				// because we redefine it every pass over the sequence.
+				this.globalEnviroment.define(variable, iterableValue);
+				await this.visit(ctx.block());
+			}
+		} finally {
+			// This ensures the loop varible can't be used outside the loop context.
+			this.globalEnviroment.remove(variable);
 		}
 		return null;
 	};
