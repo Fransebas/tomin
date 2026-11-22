@@ -1,0 +1,18 @@
+// Walk an ETF's holdings and keep only the ones that clear a fundamentals bar.
+//
+// Each `h` in the loop is a holding: it carries `h.symbol`, `h.name`, `h.weight`,
+// and `h.stock` — the underlying company, which you can dot into for any metric.
+// So `h.stock.net_income` reaches the stock's fundamentals through a second hop.
+//
+// Against real data you'd filter on debt, e.g. `if h.stock.total_debt < ...`.
+// TEST_ETF_A holds TEST_STOCK_A..E with net_income 100/200/300/400/500, so the
+// >= 300 bar keeps C, D and E and drops A and B.
+for each h in TEST_ETF_A:
+	if h.stock.net_income >= 300:
+		+ h.stock, 10%
+	end
+end
+
+// The loop's last statement is an `if`, which yields no value, so name the
+// portfolio on its own line to make it the script's result (what the CLI renders).
+PORTFOLIO

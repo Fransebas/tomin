@@ -9,6 +9,8 @@ import { seedTestTickers } from "../TickerResolver/testFixtures.js";
 import { isTickersQuery, type AllTickerMetricKey } from "../TickerResolver/models.js";
 import type { TickerDataProvider } from "../TickerResolver/TickerDataProvider.js";
 import type { Portfolio } from "./Portfolio.js";
+import { Position } from "./Position.js";
+import { Percentage } from "../models/Percentage.js";
 
 // Interpret a script with a resolver backed by an in-memory cache pre-seeded with
 // the synthetic test universe, so `+`/`++` on a test ETF resolve fully offline (the
@@ -122,5 +124,33 @@ describe("Portfolio.topLevelHoldings", () => {
 			["TEST_STOCK_A", -30],
 			["TEST_ETF_A", 100],
 		]);
+	});
+});
+
+// A holding yielded by `for each` carries `.stock` — the underlying company as a
+// live ticker — so the loop body can read fundamentals (`h.stock.net_income`) and
+// add that stock back (`+ h.stock`). TEST_ETF_A holds TEST_STOCK_A..E with
+// net_income 100/200/300/400/500 (see testFixtures).
+describe("ETF holdings carry their stock", () => {
+	it("filters holdings by a fundamental and adds the ones that pass", async () => {
+		const portfolio = await evaluatePortfolio(
+			`for each h in TEST_ETF_A:
+				if h.stock.net_income >= 300:
+					+ h.stock, 10%
+				end
+			end
+			PORTFOLIO`,
+		);
+		// C/D/E clear the 300 bar; A (100) and B (200) are dropped.
+		expect(await resolved(portfolio)).toEqual([
+			["TEST_STOCK_C", 10],
+			["TEST_STOCK_D", 10],
+			["TEST_STOCK_E", 10],
+		]);
+	});
+
+	it("a synthetic position with no stock throws when dotted into .stock", async () => {
+		const bare = new Position("TEST_STOCK_A", new Percentage(10));
+		await expect(bare.get("stock")).rejects.toThrow();
 	});
 });

@@ -33,7 +33,7 @@ export class Portfolio extends ETFStockTickerObj implements Pageable {
 	private flatten(holding: Position): Position[] {
 		if (holding instanceof CompositePosition) {
 			return holding.inner.map(
-				position => new Position(position.symbol, position.weight.scaleBy(holding.weight), position.name),
+				position => new Position(position.symbol, position.weight.scaleBy(holding.weight), position.name, position.stock),
 			);
 		}
 		return [holding];
@@ -44,9 +44,9 @@ export class Portfolio extends ETFStockTickerObj implements Pageable {
 	// mutate, preserving the fund's basket when it's a composite.
 	private withWeight(holding: Position, weight: Percentage): Position {
 		if (holding instanceof CompositePosition) {
-			return new CompositePosition(holding.symbol, weight, holding.inner, holding.name);
+			return new CompositePosition(holding.symbol, weight, holding.inner, holding.name, holding.stock);
 		}
-		return new Position(holding.symbol, weight, holding.name);
+		return new Position(holding.symbol, weight, holding.name, holding.stock);
 	}
 
 	// The portfolio's display name, shown as the title of the rendered table. The
@@ -110,7 +110,7 @@ export class Portfolio extends ETFStockTickerObj implements Pageable {
 				const weight = current
 					? Percentage.add(current.weight, position.weight)
 					: position.weight;
-				merged.set(position.symbol, new Position(position.symbol, weight, position.name));
+				merged.set(position.symbol, new Position(position.symbol, weight, position.name, position.stock ?? current?.stock));
 			}
 		}
 		return [...merged.values()].filter(position => !position.weight.isNegligible());
@@ -125,7 +125,7 @@ export class Portfolio extends ETFStockTickerObj implements Pageable {
 			holding.symbol,
 			existing
 				? this.withWeight(existing, Percentage.add(existing.weight, weight))
-				: new Position(holding.symbol, weight, holding.name),
+				: new Position(holding.symbol, weight, holding.name, holding.stock),
 		);
 	}
 
@@ -138,8 +138,8 @@ export class Portfolio extends ETFStockTickerObj implements Pageable {
 		this.compositeHoldings.set(
 			holding.symbol,
 			existing
-				? new CompositePosition(existing.symbol, Percentage.add(existing.weight, weight), existing.inner, existing.name)
-				: new CompositePosition(holding.symbol, weight, holding.inner, holding.name),
+				? new CompositePosition(existing.symbol, Percentage.add(existing.weight, weight), existing.inner, existing.name, existing.stock)
+				: new CompositePosition(holding.symbol, weight, holding.inner, holding.name, holding.stock),
 		);
 	}
 
@@ -229,7 +229,7 @@ export class Portfolio extends ETFStockTickerObj implements Pageable {
 			this.simpleHoldings.set(symbol, this.withWeight(holding, holding.weight.scaleBy(factor)));
 		}
 		for (const [symbol, holding] of this.compositeHoldings) {
-			this.compositeHoldings.set(symbol, new CompositePosition(symbol, holding.weight.scaleBy(factor), holding.inner, holding.name));
+			this.compositeHoldings.set(symbol, new CompositePosition(symbol, holding.weight.scaleBy(factor), holding.inner, holding.name, holding.stock));
 		}
 	}
 
@@ -286,7 +286,7 @@ export class Portfolio extends ETFStockTickerObj implements Pageable {
 		} else {
 			this.compositeHoldings.set(
 				holding.symbol,
-				new CompositePosition(existing.symbol, new Percentage(remaining), existing.inner, existing.name),
+				new CompositePosition(existing.symbol, new Percentage(remaining), existing.inner, existing.name, existing.stock),
 			);
 		}
 	}

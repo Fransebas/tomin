@@ -2,7 +2,7 @@ import { Iterable } from "../models/Iterable";
 import { ObjectInstance } from "../models/ObjectInstance";
 import { Value } from "../models/Value";
 import { ETF } from "../TickerResolver/metrics";
-import { TickerListing } from "../TickerResolver/TickerDataProvider";
+import { TickerListing, TickerType } from "../TickerResolver/TickerDataProvider";
 import { Position } from "./Position";
 import { ResolverGateway } from "./ResolverGateway";
 
@@ -15,7 +15,7 @@ import { ResolverGateway } from "./ResolverGateway";
 export class StockTickerObj extends ObjectInstance {
 
 	constructor(
-		private gateway: ResolverGateway,
+		protected gateway: ResolverGateway,
 		private ticker: TickerListing
 	) {
 		super();
@@ -57,11 +57,27 @@ export class StockTickerObj extends ObjectInstance {
 // "expand the holdings of a stock" is a type error rather than a runtime one.
 export class ETFStockTickerObj extends StockTickerObj implements Iterable {
 
-	// Typed accessor for the fund's basket. The gateway has already hydrated each
-	// holding into a Position (weight as a Percentage); this only narrows the type
-	// of an already-hydrated fact — it does no translation itself.
+	// The fund's basket, resolved on demand. `get(holdings)` returns bare Positions
+	// (symbol/name/weight) and memoizes them; here we attach each one's `stock` — a
+	// fresh StockTickerObj, which costs nothing to build (it only fetches lazily, if
+	// the loop body reads a metric). Typed as a plain stock because a `Holding`
+	// carries no `type` and metric reads key only on `symbol`, which is enough for
+	// `holding.stock.net_income`.
 	async getHoldings(): Promise<Position[]> {
-		return await this.get(ETF.holdings) as unknown as Position[];
+		const bare = await this.get(ETF.holdings) as unknown as Position[];
+		return bare.map((holding) =>
+			new Position(
+				holding.symbol,
+				holding.weight,
+				holding.name,
+				new StockTickerObj(this.gateway, {
+					symbol: holding.symbol,
+					source: [],
+					name: holding.name,
+					type: TickerType.Stock,
+				}),
+			),
+		);
 	}
 
 	// Walking an ETF (or Portfolio, which subclasses this) with `for each` visits

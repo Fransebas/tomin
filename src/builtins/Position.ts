@@ -1,5 +1,9 @@
 import { ObjectInstance } from "../models/ObjectInstance";
 import { Percentage } from "../models/Percentage";
+// Type-only: a Position points at its underlying stock, but `StockTickerObj`
+// already imports `Position`, so importing the value here would close a runtime
+// cycle. Only the type crosses this edge.
+import type { StockTickerObj } from "./StockTickerObj";
 
 // One position in a portfolio's basket, interpreter-layer. This is the DSL-side
 // twin of the resolver's `Holding` (TickerResolver/metrics.ts): same identity,
@@ -16,11 +20,21 @@ export class Position extends ObjectInstance {
 		readonly symbol: string,
 		readonly weight: Percentage,
 		readonly name?: string,
+		// The underlying stock as a live, lazily-fetching ticker object. Set for
+		// positions born from a real basket (an ETF's holdings) or a `+ TICKER` add,
+		// so the loop body can reach fundamentals via a second hop:
+		// `holding.stock.net_income`. Undefined for synthetic positions (carve-out
+		// legs, benchmarks) that have only a symbol/weight — dotting `.stock` on
+		// those throws the normal "no such field" error.
+		readonly stock?: StockTickerObj,
 	) {
 		super();
 		this.values.set("symbol", { value: symbol, isConstant: true });
 		this.values.set("name", { value: name ?? null, isConstant: true });
 		this.values.set("weight", { value: weight, isConstant: true });
+		if (stock) {
+			this.values.set("stock", { value: stock, isConstant: true });
+		}
 	}
 }
 
@@ -35,7 +49,8 @@ export class CompositePosition extends Position {
 		weight: Percentage,
 		readonly inner: Position[],
 		name?: string,
+		stock?: StockTickerObj,
 	) {
-		super(symbol, weight, name);
+		super(symbol, weight, name, stock);
 	}
 }

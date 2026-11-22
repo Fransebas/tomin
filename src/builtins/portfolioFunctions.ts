@@ -7,10 +7,13 @@ import { CompositePosition, Position } from "./Position";
 import { ETFStockTickerObj, StockTickerObj } from "./StockTickerObj";
 
 // Build the Position identity (symbol + name, at a nominal 100% base) that the
-// Portfolio ops take; the actual `scale` is applied inside the Portfolio.
+// Portfolio ops take; the actual `scale` is applied inside the Portfolio. The
+// ticker itself becomes the position's `stock`, so a `for each` over the portfolio
+// can still read fundamentals off what was added. A holding is added as `+ h.stock`,
+// so it arrives here already as the StockTickerObj — no special case needed.
 function positionFor(ticker: StockTickerObj): Position {
 	const listing = ticker.getTicker();
-	return new Position(listing.symbol, new Percentage(100), listing.name);
+	return new Position(listing.symbol, new Percentage(100), listing.name, ticker);
 }
 
 async function compositePositionFor(ticker: ETFStockTickerObj): Promise<CompositePosition> {

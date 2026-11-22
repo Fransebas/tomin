@@ -9,6 +9,11 @@ import { Position } from "./Position";
 // through here, and the result is an interpreter-owned value that carries the
 // right semantics (a weight becomes a Percentage, not a bare number).
 //
+// It is a pure data transform: raw fact in, interpreter value out, no I/O and no
+// object-graph wiring. A holding's link to its live stock is NOT established here
+// (that needs the ticker registry, which this layer can't and shouldn't reach) —
+// it is attached in ETFStockTickerObj.getHoldings, where the lookup lives.
+//
 // When metrics become currency/kind-aware objects, this is the one place that
 // grows: register a metric's hydrator here (e.g. `revenue -> new Money(raw,
 // currency)`) and every reader gets the typed value for free. No caller has to
@@ -17,7 +22,7 @@ import { Position } from "./Position";
 // A resolver `Holding` (weight as a fraction of net assets, 0.0771 = 7.71%) ->
 // an interpreter `Position` (weight as a Percentage). The `* 100` is the whole
 // reason this crossing lives in exactly one place: get it wrong and every weight
-// is off by 100x.
+// is off by 100x. The position is "bare" — no `stock` — until the ETF enriches it.
 export function toPosition(raw: Holding): Position {
 	return new Position(raw.symbol, new Percentage(raw.weight * 100), raw.name);
 }
