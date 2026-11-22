@@ -317,11 +317,14 @@ type CanonicalHashOptions = { json: boolean; tokens: boolean };
 // error doesn't stop it (it hashes whatever tokens the lexer produced). Prints the
 // bare hex by default so it pipes; `--json` wraps it, `--tokens` dumps the
 // canonical token list it was taken over.
-function cmdCanonicalHash(file: string, opts: CanonicalHashOptions): void {
+async function cmdCanonicalHash(
+	file: string,
+	opts: CanonicalHashOptions,
+): Promise<void> {
 	const script = readFileSync(file, "utf8");
 	// One call yields the digest and the exact tokens it was taken over, so the
 	// `--tokens` dump can't disagree with the hash printed above it.
-	const { hash, tokens } = canonicalHash(script);
+	const { hash, tokens } = await canonicalHash(script);
 	if (opts.json) {
 		const payload: Record<string, unknown> = { file, hash };
 		if (opts.tokens) payload.tokens = tokens;

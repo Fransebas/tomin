@@ -62,12 +62,12 @@ describe("EtfMaker.canonicalHash", () => {
 
 	const base = "+ TEST_STOCK_A, 50%\n+ TEST_STOCK_B, 50%\n";
 
-	it("ignores comments and formatting but reflects a real edit", () => {
+	it("ignores comments and formatting but reflects a real edit", async () => {
 		const reformatted =
 			"// two stocks\n+ TEST_STOCK_A,  50%\n\n+ TEST_STOCK_B, 50%";
 		const edited = "+ TEST_STOCK_A, 60%\n+ TEST_STOCK_B, 40%\n";
-		const baseHash = etf.canonicalHash(base).hash;
-		expect(etf.canonicalHash(reformatted).hash).toBe(baseHash);
-		expect(etf.canonicalHash(edited).hash).not.toBe(baseHash);
+		const baseHash = (await etf.canonicalHash(base)).hash;
+		expect((await etf.canonicalHash(reformatted)).hash).toBe(baseHash);
+		expect((await etf.canonicalHash(edited)).hash).not.toBe(baseHash);
 	});
 });

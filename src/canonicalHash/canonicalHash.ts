@@ -15,7 +15,6 @@
 // edges) so blank lines and a trailing newline don't change the hash either.
 
 import { CharStream, CommonTokenStream, Token } from "antlr4";
-import { createHash } from "node:crypto";
 import PortfolioScriptLexer from "../generated/PortfolioScriptLexer.js";
 
 // The ordered, canonical token labels a script reduces to. Each meaningful token
@@ -92,8 +91,18 @@ export type CanonicalHash = {
 // Hash a script's canonical token form (SHA-256 hex) and return it alongside those
 // tokens. Tokenizing once and hashing that same array is what keeps `hash` and
 // `tokens` in lockstep.
-export function canonicalHash(script: string): CanonicalHash {
+//
+// Async because it hashes via Web Crypto (`crypto.subtle.digest`), the one SHA-256
+// that exists in both Node and the browser — `node:crypto` would drag a Node-only
+// builtin into the web bundle, where EtfMaker (which re-exports this) ships. The
+// digest is byte-identical to any other SHA-256 over the same UTF-8 bytes, so hashes
+// from the earlier node:crypto implementation stay stable.
+export async function canonicalHash(script: string): Promise<CanonicalHash> {
 	const tokens = canonicalTokens(script);
-	const hash = createHash("sha256").update(tokens.join("\n")).digest("hex");
+	const bytes = new TextEncoder().encode(tokens.join("\n"));
+	const digest = await crypto.subtle.digest("SHA-256", bytes);
+	const hash = Array.from(new Uint8Array(digest))
+		.map((b) => b.toString(16).padStart(2, "0"))
+		.join("");
 	return { hash, tokens };
 }

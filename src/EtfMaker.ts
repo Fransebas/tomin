@@ -139,8 +139,10 @@ export class EtfMaker {
 	 * network, and a syntax error never throws (it hashes whatever tokens lexed).
 	 * Returns the SHA-256 hex `hash` and the `tokens` it was taken over (so a
 	 * caller can show exactly what the digest reflects). See src/canonicalHash.
+	 * Async because it hashes via Web Crypto, the one SHA-256 available in both Node
+	 * and the browser (where this facade also ships).
 	 */
-	canonicalHash(script: string): CanonicalHash {
+	canonicalHash(script: string): Promise<CanonicalHash> {
 		return canonicalHashOf(script);
 	}
 
