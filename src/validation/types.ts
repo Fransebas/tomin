@@ -3,7 +3,7 @@
 // what they find. Deliberately decoupled from ANTLR and from the resolver: a rule
 // receives a context and hands back findings, nothing more.
 
-import type { Parsed } from "../parse.js";
+import type { ProgramContext } from "../generated/PortfolioScriptParser.js";
 
 // Whether a finding should fail the run or merely warn. Only "error" is produced
 // today; "warning" exists so a future rule can flag something non-fatal without a
@@ -27,16 +27,27 @@ export type Diagnostic = {
 	severity: Severity;
 };
 
-// What a rule is handed. `parsed` is the already-parsed tree (rules never re-parse)
-// and `source` the original text (for any rule that wants to inspect a line). The
-// optional `universe` is the investable ticker set: the caller loads it (it needs
-// the resolver, i.e. possibly the network) and passes it in, so the framework
-// itself stays free of data-access concerns. A rule that doesn't need it ignores
-// it; a rule that does (unknown-ticker) returns nothing when it's absent.
-export type ValidationContext = {
-	parsed: Parsed;
-	source: string;
+// The resolved backdrop a Validator runs against: dependencies loaded once and
+// shared by every rule, baked into the Validator at construction the way the
+// Interpreter holds its resolver (not passed per-run). A bundle rather than named
+// params on purpose — rules have heterogeneous needs (unknown-ticker wants the
+// universe; a loop-control rule wants nothing), so a new rule's dependency is a new
+// field here, never a change to `run`'s or the constructor's signature.
+//
+// `universe` is the investable ticker set: the caller loads it (it needs the
+// resolver, i.e. possibly the network) and passes it in, keeping the framework free
+// of data-access concerns. A rule that doesn't need it ignores it; a rule that does
+// (unknown-ticker) reports nothing when it's absent.
+export type ValidationDeps = {
 	universe?: Set<string>;
+};
+
+// What a rule is handed: the parse tree to walk plus the shared deps. Mirrors the
+// Interpreter, whose `interpret(tree)` likewise takes only the tree — the standing
+// dependencies live on the instance. `source` is deliberately absent: it's a
+// rendering concern (formatDiagnostics takes it), not something a rule's logic needs.
+export type ValidationContext = ValidationDeps & {
+	tree: ProgramContext;
 };
 
 // A single check. `validate` may be async so a rule can load an I/O-backed

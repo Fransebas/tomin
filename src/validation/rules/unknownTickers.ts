@@ -32,6 +32,6 @@ export const unknownTickerRule: ValidationRule = {
 		// This rule needs the universe to tell a real ticker from a typo; without it
 		// there's nothing to check against, so report nothing rather than guess.
 		if (!ctx.universe) return [];
-		return new UnknownTickerVisitor(ctx.universe).run(ctx.parsed.tree);
+		return new UnknownTickerVisitor(ctx.universe).run(ctx.tree);
 	},
 };

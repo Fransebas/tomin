@@ -350,15 +350,14 @@ async function cmdValidate(
 		const { listing } = await resolver.get(TICKERS_QUERY);
 		flush();
 		const universe = new Set(listing.map((l) => l.symbol));
-		// Run the validation framework's rule set over the parsed script. The
-		// universe is loaded here (the rules stay free of data access) and passed
-		// in; today the only rule is the unknown-ticker check, but new rules become
+		// Run the validation framework's rule set over the parsed tree. The universe
+		// is loaded here (the rules stay free of data access) and baked into the
+		// Validator; `run(tree)` then mirrors the interpreter's `interpret(tree)`.
+		// Today the only rule is the unknown-ticker check, but new rules become
 		// active through createDefaultValidator without touching this command.
-		const diagnostics = await createDefaultValidator().run({
-			parsed,
-			source,
-			universe,
-		});
+		const diagnostics = await createDefaultValidator({ universe }).run(
+			parsed.tree,
+		);
 
 		if (diagnostics.length === 0) {
 			if (opts.json) {

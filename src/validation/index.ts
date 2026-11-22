@@ -5,6 +5,7 @@ export type {
 	Diagnostic,
 	Severity,
 	ValidationContext,
+	ValidationDeps,
 	ValidationRule,
 } from "./types.js";
 export { ValidationVisitor } from "./ValidationVisitor.js";

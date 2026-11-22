@@ -4,17 +4,28 @@
 // set. Scripts are small, so N walks for N rules is fine; a single multiplexing
 // walk is a possible later optimization.
 
+import type { ProgramContext } from "../generated/PortfolioScriptParser.js";
 import { unknownTickerRule } from "./rules/unknownTickers.js";
-import type { Diagnostic, ValidationContext, ValidationRule } from "./types.js";
+import type {
+	Diagnostic,
+	ValidationDeps,
+	ValidationRule,
+} from "./types.js";
 
 export class Validator {
-	constructor(private readonly rules: ValidationRule[]) {}
+	// Deps go in the constructor, mirroring the Interpreter's resolver — so `run`
+	// below can take just the tree, interchangeable with `interpret(tree)`.
+	constructor(
+		private readonly rules: ValidationRule[],
+		private readonly deps: ValidationDeps,
+	) {}
 
-	// Run every rule and return all findings, sorted into source order (by line,
-	// then column) so the rendered report reads top-to-bottom regardless of which
-	// rule found what. Rules may be async (they can load a dependency before
-	// walking), so each is awaited in turn.
-	async run(ctx: ValidationContext): Promise<Diagnostic[]> {
+	// Validate one parse tree: run every rule against it and return all findings,
+	// sorted into source order (by line, then column) so the rendered report reads
+	// top-to-bottom regardless of which rule found what. Rules may be async (a rule
+	// could load something before walking), so each is awaited in turn.
+	async run(tree: ProgramContext): Promise<Diagnostic[]> {
+		const ctx = { tree, ...this.deps };
 		const all: Diagnostic[] = [];
 		for (const rule of this.rules) {
 			all.push(...(await rule.validate(ctx)));
@@ -24,8 +35,9 @@ export class Validator {
 	}
 }
 
-// The standard rule set wired together. The CLI's `validate` builds its Validator
-// from this, and a new rule becomes active everywhere by being added here.
-export function createDefaultValidator(): Validator {
-	return new Validator([unknownTickerRule]);
+// The standard rule set wired together over a set of deps. The CLI's `validate`
+// loads the universe and builds its Validator from this; a new rule becomes active
+// everywhere by being added here.
+export function createDefaultValidator(deps: ValidationDeps): Validator {
+	return new Validator([unknownTickerRule], deps);
 }
