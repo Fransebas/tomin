@@ -18,7 +18,7 @@ import { Position } from "./builtins/Position.js";
 import Interpreter from "./Interpreter.js";
 import { Percentage } from "./models/Percentage.js";
 import type { Value } from "./models/Value.js";
-import { parse } from "./parse.js";
+import { type CompileResult, compile, parse } from "./parse.js";
 import {
 	type AllTickerMetricKey,
 	divideBars,
@@ -26,10 +26,7 @@ import {
 	type PointTickerMetricKey,
 	type RangedTickerMetricKey,
 } from "./TickerResolver/models.js";
-import {
-	createTickerResolver,
-	type ResolverHandle,
-} from "./TickerResolver/createResolver.js";
+import type { ResolverHandle } from "./TickerResolver/createResolver.js";
 import type {
 	PointQueryResponse,
 	RangeQueryResponse,
@@ -70,6 +67,12 @@ export class EtfMaker {
 	 * is missing (see createProvider).
 	 */
 	static async create(opts: EtfMakerOptions = {}): Promise<EtfMaker> {
+		// Dynamic import so the Node-only provider factory (local/combined,
+		// node:sqlite, process.env) never lands in a web bundle's static graph.
+		// The browser path uses createWebTickerResolver + fromHandle instead.
+		const { createTickerResolver } = await import(
+			"./TickerResolver/createResolver.js"
+		);
 		const handle = await createTickerResolver(
 			opts.cache ?? "cache.sqlite",
 			opts.source ?? "combined:alphavantage",
@@ -104,6 +107,20 @@ export class EtfMaker {
 		// so a string without a final newline doesn't trip error recovery.
 		const parsed = parse(script.endsWith("\n") ? script : script + "\n");
 		return this.interpreter.interpret(parsed.tree);
+	}
+
+	/**
+	 * Dry-compile a script: check that it lexes and parses without interpreting it.
+	 * Pure syntax — no resolver, no network, no cache — so it answers "would this
+	 * run?" cheaply, not "is every ticker and metric valid?". Returns
+	 * `{ ok, errors }`; `ok` is true only when `errors` is empty. Unlike `run`, a
+	 * syntax error never throws here — it comes back in `errors`.
+	 */
+	compile(script: string): CompileResult {
+		// Same trailing-newline guarantee as `run`: the grammar terminates
+		// statements with NEWLINE, so a missing final one would trip error recovery
+		// and report a spurious error.
+		return compile(script.endsWith("\n") ? script : script + "\n");
 	}
 
 	/**

@@ -22,6 +22,7 @@ One entry point for testing the parts of the project by hand:
 |---|---|
 | `npm run cli -- run <file>` | Parse + interpret a PortfolioScript file |
 | `npm run cli -- eval "<script>"` | Parse + interpret an inline script string |
+| `npm run cli -- compile <file>` | Check a script for syntax errors without running it (no network); exits 1 on any error |
 | `npm run cli -- parse <file>` | Dump the token stream + parse tree (no execution) |
 | `npm run cli -- fetch <key>...` | Fetch ticker facts from the FMP provider |
 | `npm run cli -- -f "VOO.revenue"` | Shorthand for `fetch` |
@@ -78,9 +79,16 @@ How to use them:
 
 ### Variables vs ticker symbols
 
-Both variables and ticker symbols are plain identifiers. The distinction is by convention:
+Tickers and variable/function names are **separate lexer tokens**, split by case:
 
-- **Tickers** are ALL_CAPS (e.g. `AAPL`, `SPY`, `BND`) — standard finance notation
-- **Variables** should be lowercase or camelCase (e.g. `usEquity`, `bondAlloc`)
+- **Tickers** (`TICKER`) are ALL_CAPS — uppercase letters, digits, `_` (e.g. `AAPL`,
+  `SPY`, `TEST_STOCK_A`) — standard finance notation.
+- **Variables / function names** (`IDENTIFIER`) must contain a lowercase letter
+  (e.g. `usEquity`, `bondAlloc`, `normalize`).
 
-A pre-pass validation (not yet implemented) should reject all-uppercase variable names to make the convention a hard rule.
+The convention is a hard rule enforced by the grammar, not just style. Only an
+`IDENTIFIER` can be the callee of a line function call, the LHS of a
+`var_declaration`, or a `for each` loop variable — so a ticker can never be called
+or assigned. This is what makes `AAPL 30` a **syntax error** (caught by the
+offline `compile` command) instead of a runtime "not callable" error: `AAPL` is a
+`TICKER`, which can't head a line function call.

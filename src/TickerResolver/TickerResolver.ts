@@ -227,7 +227,10 @@ export class TickerResolverImp implements TickerResolver {
 // explicit opt-in: Vitest sets VITEST automatically, and the CLI sets
 // ETF_ALLOW_DEBUG itself. Anything else throws.
 function assertDebugAllowed(): void {
-	const allowed = !!process.env.VITEST || !!process.env.ETF_ALLOW_DEBUG;
+	// `process` doesn't exist in a browser; this method is CLI/test-only, so in a
+	// web bundle the guard simply denies (debug() is never a browser code path).
+	const env = typeof process !== "undefined" ? process.env : undefined;
+	const allowed = !!env?.VITEST || !!env?.ETF_ALLOW_DEBUG;
 	if (!allowed) {
 		throw new Error(
 			"TickerResolver.debug() is restricted to the CLI and tests. " +

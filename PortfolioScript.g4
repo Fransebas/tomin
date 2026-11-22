@@ -60,6 +60,7 @@ atom:
 	| NUMBER_LIT
 	| STRING_LIT
 	| IDENTIFIER
+	| TICKER
 	| PERCENTAGE_CONSTANT;
 // Here we are missing percentage variable like ALL% or REMAINDER%.
 
@@ -88,6 +89,14 @@ END: 'end';
 PERCENT: '%';
 UNDERSCORE: '_';
 
+// Tickers are ALL_CAPS (uppercase letters, digits, underscore) — standard finance
+// notation. Declared before IDENTIFIER so an all-caps name lexes as a TICKER (equal
+// match length, order breaks the tie). This is what makes `AAPL 30` a parse error:
+// a TICKER can't be the callee of a line_function_call, nor a var_declaration LHS.
+TICKER: [A-Z] [A-Z0-9_]*;
+
+// Variables and function names — must contain a lowercase letter (or non-ASCII
+// letter) so they can't collide with a TICKER; enforces the naming convention.
 IDENTIFIER: LETTER (LETTER | UNICODE_DIGIT)*;
 
 PERCENTAGE_CONSTANT: 'ALL%';

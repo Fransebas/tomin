@@ -37,7 +37,8 @@ import { Position } from "./builtins/Position.js";
 import { Percentage } from "./models/Percentage.js";
 import TickerDataCollector from "./TickerDataCollector.js";
 import { isPageable, scrollTable } from "./pager.js";
-import { describeTokens, describeTree, parse } from "./parse.js";
+import { collectTickers, compile, describeTokens, describeTree, parse } from "./parse.js";
+import { formatParseErrors, formatUnknownTickers } from "./parseErrors.js";
 
 // Load a project-root .env (git-ignored) so FMP_API_KEY and friends can live in
 // a file instead of the shell. Anything already in the real environment wins.
@@ -72,6 +73,19 @@ function fail(message: string): never {
 	process.exit(1);
 }
 
+// Guard for the interpreting commands: a parse tree built through error recovery
+// isn't safe to interpret, so if `parse` collected any syntax errors, print them
+// with the friendly formatter and exit 1 before the interpreter ever runs.
+function failOnParseErrors(
+	parsed: { errors: ReturnType<typeof parse>["errors"] },
+	script: string,
+	sourceName?: string,
+): void {
+	if (parsed.errors.length === 0) return;
+	console.error(formatParseErrors(parsed.errors, script, sourceName));
+	process.exit(1);
+}
+
 // ---- commands ----
 
 // Options shared by the interpreting commands (`run`, `eval`, `repl`): where
@@ -83,15 +97,40 @@ type RunOptions = ResolverOptions;
 // and a `--json` flag to emit the result (a portfolio's holdings) as JSON.
 type RunScriptOptions = RunOptions & ChartOptions & { graph: boolean; json: boolean };
 
-async function runScript(script: string, opts: RunScriptOptions): Promise<void> {
+async function runScript(
+	script: string,
+	opts: RunScriptOptions,
+	sourceName?: string,
+): Promise<void> {
 	// The grammar terminates statements with NEWLINE; guarantee a trailing one
 	// so a file/string without a final newline doesn't trip error recovery.
 	const parsed = parse(script.endsWith("\n") ? script : script + "\n");
+	failOnParseErrors(parsed, script, sourceName);
 
 	const handle = await createResolverHandle(opts.cache, opts.source, opts.verbose);
 	const interpreter = await Interpreter.createWithHandle(handle);
 	try {
-		const value = await interpreter.interpret(parsed.tree);
+		let value: unknown;
+		try {
+			value = await interpreter.interpret(parsed.tree);
+		} catch (err) {
+			// A runtime (interpreter) error in `--json` mode belongs in the JSON
+			// payload so a programmatic caller gets a parseable `{ error }` on
+			// stdout instead of a stack trace on stderr. Still exit 1. Without
+			// `--json`, rethrow to the top-level handler's stderr/stack path.
+			if (opts.json) {
+				console.log(
+					JSON.stringify(
+						{ error: err instanceof Error ? err.message : String(err) },
+						null,
+						2,
+					),
+				);
+				process.exitCode = 1;
+				return;
+			}
+			throw err;
+		}
 		// `--json` emits the result as structured data instead of the formatted
 		// table + chart, so it can be piped. For a portfolio this mirrors the text
 		// path: the resolved holdings, plus the back-test result under `backtest`
@@ -203,6 +242,13 @@ async function cmdRepl(opts: RunOptions): Promise<void> {
 					const parsed = parse(
 						input.endsWith("\n") ? input : input + "\n",
 					);
+					// A syntax error leaves only a recovery tree; report it the
+					// friendly way and skip interpretation, but keep the session
+					// alive (callback with no error) so the user can try again.
+					if (parsed.errors.length > 0) {
+						console.error(formatParseErrors(parsed.errors, input));
+						return callback(null, undefined);
+					}
 					let value = await interpreter.interpret(parsed.tree);
 					// A value that knows how to page itself (Portfolio, and
 					// anything else implementing pagePrint) gets handed to the
@@ -239,12 +285,114 @@ async function cmdRepl(opts: RunOptions): Promise<void> {
 	});
 }
 
+type CompileOptions = { json: boolean };
+
+// Dry-compile a script: parse it to check for syntax errors without interpreting
+// it (no resolver, no network). Prints "ok" and exits 0 on a clean parse; lists
+// each error and exits 1 otherwise, so it's usable as a CI/pre-commit gate.
+function cmdCompile(file: string, opts: CompileOptions): void {
+	const script = readFileSync(file, "utf8");
+	// Same trailing-newline guarantee as `run`; see runScript.
+	const result = compile(script.endsWith("\n") ? script : script + "\n");
+	if (opts.json) {
+		console.log(JSON.stringify(result, null, 2));
+		if (!result.ok) process.exit(1);
+		return;
+	}
+	if (result.ok) {
+		console.log(`${file}: ok`);
+		return;
+	}
+	console.error(formatParseErrors(result.errors, script, file));
+	process.exit(1);
+}
+
+type ValidateOptions = ResolverOptions & { json: boolean };
+
+// `compile` plus a semantic pass: after a clean parse, check every ticker the
+// script names against the investable universe and flag any that aren't in it.
+// Unlike `compile`, this needs the universe, so it opens the resolver (cache ->
+// provider, like `collect`) — a cold cache hits the network. Exits 1 on a syntax
+// error OR an unknown ticker; prints "ok" and exits 0 when both pass.
+async function cmdValidate(
+	file: string,
+	opts: ValidateOptions,
+): Promise<void> {
+	const script = readFileSync(file, "utf8");
+	// Same trailing-newline guarantee as `run`; see runScript.
+	const source = script.endsWith("\n") ? script : script + "\n";
+	const parsed = parse(source);
+
+	// Syntax first: a tree built through error recovery isn't worth checking
+	// tickers against, and we never open the resolver for a script that won't run.
+	if (parsed.errors.length > 0) {
+		if (opts.json) {
+			console.log(
+				JSON.stringify(
+					{ ok: false, errors: parsed.errors, unknownTickers: [] },
+					null,
+					2,
+				),
+			);
+		} else {
+			console.error(formatParseErrors(parsed.errors, source, file));
+		}
+		process.exit(1);
+	}
+
+	const { resolver, flush, close } = await createTickerResolver(
+		opts.cache,
+		opts.source,
+		opts.verbose,
+	);
+	try {
+		const { listing } = await resolver.get(TICKERS_QUERY);
+		flush();
+		const universe = new Set(listing.map((l) => l.symbol));
+		const unknown = collectTickers(parsed).filter(
+			(ref) => !universe.has(ref.symbol),
+		);
+
+		if (unknown.length === 0) {
+			if (opts.json) {
+				console.log(
+					JSON.stringify({ ok: true, errors: [], unknownTickers: [] }, null, 2),
+				);
+			} else {
+				console.log(`${file}: ok`);
+			}
+			return;
+		}
+		if (opts.json) {
+			console.log(
+				JSON.stringify(
+					{ ok: false, errors: [], unknownTickers: unknown },
+					null,
+					2,
+				),
+			);
+		} else {
+			console.error(formatUnknownTickers(unknown, source, file));
+		}
+		process.exit(1);
+	} finally {
+		close();
+	}
+}
+
 function cmdParse(file: string): void {
-	const parsed = parse(readFileSync(file, "utf8"));
+	const script = readFileSync(file, "utf8");
+	const parsed = parse(script);
 	console.log("== tokens ==");
 	for (const line of describeTokens(parsed)) console.log(line);
 	console.log("\n== tree ==");
 	for (const line of describeTree(parsed)) console.log(line);
+	// `parse` collects errors instead of printing them, so surface any here —
+	// non-fatal, since the token/tree dump above is the point of this command.
+	if (parsed.errors.length > 0) {
+		console.log("\n== errors ==");
+		console.log(formatParseErrors(parsed.errors, script, file));
+	}
 }
 
 async function cmdFetch(keys: string[], opts: FetchOptions): Promise<void> {
@@ -553,6 +701,7 @@ async function cmdCollect(file: string, opts: CollectOptions): Promise<void> {
 	const script = readFileSync(file, "utf8");
 	// Same trailing-newline guarantee as `run`; see runScript.
 	const parsed = parse(script.endsWith("\n") ? script : script + "\n");
+	failOnParseErrors(parsed, script, file);
 	const { resolver, flush, close } = await createTickerResolver(
 		opts.cache,
 		opts.source,
@@ -658,6 +807,7 @@ async function chartPortfolio(
 async function cmdBacktest(file: string, opts: BacktestOptions): Promise<void> {
 	const script = readFileSync(file, "utf8");
 	const parsed = parse(script.endsWith("\n") ? script : script + "\n");
+	failOnParseErrors(parsed, script, file);
 
 	const handle = await createResolverHandle(opts.cache, opts.source, opts.verbose);
 	const interpreter = await Interpreter.createWithHandle(handle);
@@ -939,7 +1089,7 @@ withChartOptions(
 			.addOption(jsonOption("Print the result (a portfolio's resolved holdings) as JSON instead of a table + chart")),
 	),
 ).action((file: string, opts: RunScriptOptions) =>
-	runScript(readFileSync(file, "utf8"), opts),
+	runScript(readFileSync(file, "utf8"), opts, file),
 );
 
 withChartOptions(
@@ -970,6 +1120,52 @@ withRunOptions(
 			"Interactive PortfolioScript session (state persists across lines)",
 		),
 ).action(cmdRepl);
+
+program
+	.command("compile")
+	.alias("check")
+	.description("Check a script for syntax errors without running it (no network)")
+	.argument("<file>", "PortfolioScript file to compile")
+	.addOption(jsonOption("Print the compile result ({ ok, errors }) as JSON"))
+	.action(cmdCompile)
+	.addHelpText(
+		"after",
+		`
+A dry parse: reports syntax errors and nothing else, so it's a cheap gate for CI
+or a pre-commit hook. Exits 0 on a clean parse, 1 on any error. It does NOT check
+that tickers or metrics exist — that only surfaces when the script runs.
+
+Examples:
+  npm run cli -- compile portfolio.ps
+  npm run cli -- check portfolio.ps --json`,
+	);
+
+withRunOptions(
+	program
+		.command("validate")
+		.alias("lint")
+		.description("Check a script for syntax errors AND unknown tickers (loads the universe)")
+		.argument("<file>", "PortfolioScript file to validate")
+		.addOption(jsonOption("Print the result ({ ok, errors, unknownTickers }) as JSON")),
+)
+	.action((file: string, opts: ValidateOptions) => cmdValidate(file, opts))
+	.addHelpText(
+		"after",
+		`
+Everything \`compile\` checks (syntax), plus a semantic pass: every ticker the
+script names is looked up in the investable universe, and any that aren't in it
+are reported with a caret, the way a syntax error is. Exits 0 when both pass, 1
+on any syntax error or unknown ticker.
+
+Unlike \`compile\`, this needs the universe, so it opens the resolver (cache ->
+provider, like \`collect\`): a warm cache runs offline, a cold one falls through
+to the provider (set the API key matching --source, or \`seed\` a test universe).
+
+Examples:
+  npm run cli -- validate portfolio.ps
+  npm run cli -- lint portfolio.ps --json
+  npm run cli -- validate portfolio.ps --cache cache.sqlite`,
+	);
 
 program
 	.command("parse")

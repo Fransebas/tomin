@@ -2,11 +2,32 @@
   "name": "etfMaker",
   "version": "1.0.0",
   "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./web": {
+      "types": "./dist/web/web.d.ts",
+      "default": "./dist/web/web.js"
+    },
+    "./codemirror": {
+      "types": "./dist/codemirror/index.d.ts",
+      "default": "./dist/codemirror/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
   "bin": {
-    "etfmaker": "src/cli.ts"
+    "etfmaker": "./dist/cli.js"
   },
   "scripts": {
     "antlr": "java -jar antlr-4.13.2-complete.jar -Dlanguage=TypeScript -visitor -o ./src/generated PortfolioScript.g4",
+    "build": "rm -rf dist && tsup && npm run build:bin",
+    "prepare": "npm run build",
     "clean": "rm -rf ./src/generated",
     "start": "tsx src/main.ts",
     "cli": "tsx src/cli.ts",
@@ -18,13 +39,32 @@
     "format": "prettier --write \"{src,TickerResolver}/**/*.ts\""
   },
   "dependencies": {
-    "@sqlite.org/sqlite-wasm": "^3.53.0-build1",
     "antlr4": "^4.13.2",
     "commander": "^15.0.0"
   },
+  "peerDependencies": {
+    "@codemirror/state": "^6.0.0",
+    "@codemirror/view": "^6.0.0",
+    "@sqlite.org/sqlite-wasm": "^3.53.0-build1"
+  },
+  "peerDependenciesMeta": {
+    "@codemirror/state": {
+      "optional": true
+    },
+    "@codemirror/view": {
+      "optional": true
+    },
+    "@sqlite.org/sqlite-wasm": {
+      "optional": true
+    }
+  },
   "devDependencies": {
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.43.15",
+    "@sqlite.org/sqlite-wasm": "^3.53.0-build1",
     "@types/node": "^26.0.1",
     "prettier": "^3.9.4",
+    "tsup": "^9.0.0",
     "tsx": "^4.22.4",
     "typescript": "^6.0.3",
     "vitest": "^4.1.9"

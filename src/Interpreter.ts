@@ -35,7 +35,7 @@ import { isIterable } from "./models/Iterable.js";
 import { ObjectInstance } from "./models/ObjectInstance.js";
 import { Percentage } from "./models/Percentage.js";
 import { Arguments, Value } from "./models/Value.js";
-import { createTickerResolver, ResolverHandle } from "./TickerResolver/createResolver.js";
+import type { ResolverHandle } from "./TickerResolver/createResolver.js";
 
 function tag(v: Value): string {
 	return typeof v;
@@ -56,6 +56,13 @@ export default class Interpreter extends PortfolioScriptVisitor<Promise<Value>> 
 		provider: string,
 		verbose = false,
 	): Promise<Interpreter> {
+		// Dynamic import so the Node-only provider factory (local/combined,
+		// node:sqlite, process.env) stays out of a web bundle's static graph. Only
+		// a caller that actually reaches this Node convenience pulls it in; the
+		// browser builds its own handle and goes through createWithHandle instead.
+		const { createTickerResolver } = await import(
+			"./TickerResolver/createResolver.js"
+		);
 		return Interpreter.createWithHandle(
 			await createTickerResolver(cachePath, provider, verbose),
 		);
@@ -430,6 +437,7 @@ export default class Interpreter extends PortfolioScriptVisitor<Promise<Value>> 
 		if (ctx.PERCENTAGE_LIT()) return this.visitPercentageLit(ctx);
 		if (ctx.STRING_LIT()) return this.visitStringLit(ctx);
 		if (ctx.IDENTIFIER()) return this.visitIdentifier(ctx);
+		if (ctx.TICKER()) return this.visitTicker(ctx);
 		if (ctx.expr()) return await this.visit(ctx.expr()); // (expr)
 		if (ctx.PERCENTAGE_CONSTANT()) return this.visitPercentageConstant(ctx);
 		throw new Error("Unknown atom " + ctx.getText());
@@ -462,6 +470,13 @@ export default class Interpreter extends PortfolioScriptVisitor<Promise<Value>> 
 	private visitIdentifier = async (ctx: AtomContext): Promise<Value> => {
 		let variableName = ctx.IDENTIFIER().getText();
 		return this.globalEnviroment.get(variableName);
+	};
+
+	// A ticker is lexically distinct from an identifier (ALL_CAPS), but resolves the
+	// same way: ticker objects are registered in the environment under their symbol.
+	private visitTicker = async (ctx: AtomContext): Promise<Value> => {
+		let symbol = ctx.TICKER().getText();
+		return this.globalEnviroment.get(symbol);
 	};
 
 	private visitPercentageConstant = async (ctx: AtomContext): Promise<Value> => {
