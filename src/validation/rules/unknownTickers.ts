@@ -5,7 +5,8 @@
 // all, while descending into `( expr )` atoms keeps the walk complete.
 
 import { AtomContext } from "../../generated/PortfolioScriptParser.js";
-import type { Diagnostic, ValidationContext, ValidationRule } from "../types.js";
+import { TICKERS_QUERY } from "../../TickerResolver/models.js";
+import type { ValidationRuleFactory } from "../types.js";
 import { ValidationVisitor } from "../ValidationVisitor.js";
 
 class UnknownTickerVisitor extends ValidationVisitor {
@@ -26,12 +27,14 @@ class UnknownTickerVisitor extends ValidationVisitor {
 	};
 }
 
-export const unknownTickerRule: ValidationRule = {
+// Built with the resolver; the universe lives entirely inside here. On each run it
+// pulls the investable universe via TICKERS_QUERY — a cache-first read, so it's
+// cheap to compute inline — then walks the tree flagging any ticker not in it.
+export const makeUnknownTickerRule: ValidationRuleFactory = (resolver) => ({
 	name: "unknown-ticker",
-	validate(ctx: ValidationContext): Diagnostic[] {
-		// This rule needs the universe to tell a real ticker from a typo; without it
-		// there's nothing to check against, so report nothing rather than guess.
-		if (!ctx.universe) return [];
-		return new UnknownTickerVisitor(ctx.universe).run(ctx.tree);
+	async validate(ctx) {
+		const { listing } = await resolver.get(TICKERS_QUERY);
+		const universe = new Set(listing.map((l) => l.symbol));
+		return new UnknownTickerVisitor(universe).run(ctx.tree);
 	},
-};
+});

@@ -25,7 +25,6 @@ import {
 	isRangedKey,
 	type PointTickerMetricKey,
 	type RangedTickerMetricKey,
-	TICKERS_QUERY,
 } from "./TickerResolver/models.js";
 import {
 	createDefaultValidator,
@@ -145,9 +144,7 @@ export class EtfMaker {
 		if (parsed.errors.length > 0) {
 			return { ok: false, errors: parsed.errors, diagnostics: [] };
 		}
-		const { listing } = await this.resolver.get(TICKERS_QUERY);
-		const universe = new Set(listing.map((l) => l.symbol));
-		const diagnostics = await createDefaultValidator({ universe }).run(
+		const diagnostics = await createDefaultValidator(this.resolver).run(
 			parsed.tree,
 		);
 		return { ok: diagnostics.length === 0, errors: [], diagnostics };

@@ -5,27 +5,30 @@
 // walk is a possible later optimization.
 
 import type { ProgramContext } from "../generated/PortfolioScriptParser.js";
-import { unknownTickerRule } from "./rules/unknownTickers.js";
+import type { TickerResolver } from "../TickerResolver/TickerResolver.js";
+import { makeUnknownTickerRule } from "./rules/unknownTickers.js";
 import type {
 	Diagnostic,
-	ValidationDeps,
 	ValidationRule,
+	ValidationRuleFactory,
 } from "./types.js";
 
 export class Validator {
-	// Deps go in the constructor, mirroring the Interpreter's resolver — so `run`
-	// below can take just the tree, interchangeable with `interpret(tree)`.
-	constructor(
-		private readonly rules: ValidationRule[],
-		private readonly deps: ValidationDeps,
-	) {}
+	private readonly rules: ValidationRule[];
+
+	// The resolver goes in the constructor, mirroring the Interpreter — and the
+	// Validator hands it to each rule factory, so a rule closes over the data access
+	// it needs. `run` then takes just the tree, interchangeable with `interpret`.
+	constructor(factories: ValidationRuleFactory[], resolver: TickerResolver) {
+		this.rules = factories.map((make) => make(resolver));
+	}
 
 	// Validate one parse tree: run every rule against it and return all findings,
 	// sorted into source order (by line, then column) so the rendered report reads
 	// top-to-bottom regardless of which rule found what. Rules may be async (a rule
-	// could load something before walking), so each is awaited in turn.
+	// derives its own facts before walking), so each is awaited in turn.
 	async run(tree: ProgramContext): Promise<Diagnostic[]> {
-		const ctx = { tree, ...this.deps };
+		const ctx = { tree };
 		const all: Diagnostic[] = [];
 		for (const rule of this.rules) {
 			all.push(...(await rule.validate(ctx)));
@@ -35,9 +38,9 @@ export class Validator {
 	}
 }
 
-// The standard rule set wired together over a set of deps. The CLI's `validate`
-// loads the universe and builds its Validator from this; a new rule becomes active
-// everywhere by being added here.
-export function createDefaultValidator(deps: ValidationDeps): Validator {
-	return new Validator([unknownTickerRule], deps);
+// The standard rule set wired together over a resolver. The CLI's `validate` and
+// the facade build their Validator from this; a new rule becomes active everywhere
+// by being added here.
+export function createDefaultValidator(resolver: TickerResolver): Validator {
+	return new Validator([makeUnknownTickerRule], resolver);
 }

@@ -6,10 +6,10 @@ export type {
 	Severity,
 	ValidateResult,
 	ValidationContext,
-	ValidationDeps,
 	ValidationRule,
+	ValidationRuleFactory,
 } from "./types.js";
 export { ValidationVisitor } from "./ValidationVisitor.js";
 export { Validator, createDefaultValidator } from "./Validator.js";
 export { formatDiagnostics } from "./format.js";
-export { unknownTickerRule } from "./rules/unknownTickers.js";
+export { makeUnknownTickerRule } from "./rules/unknownTickers.js";

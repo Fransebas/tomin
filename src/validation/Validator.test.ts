@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { ProgramContext } from "../generated/PortfolioScriptParser.js";
 import { parse } from "../parse.js";
+import type { TickerResolver } from "../TickerResolver/TickerResolver.js";
 import { formatDiagnostics } from "./format.js";
 import { createDefaultValidator } from "./Validator.js";
-import { unknownTickerRule } from "./rules/unknownTickers.js";
 
 // Parse a snippet (with the trailing newline the grammar wants), mirroring
 // parseErrors.test.ts, and hand back just the tree — all a rule walks.
@@ -11,13 +11,19 @@ function treeOf(script: string): ProgramContext {
 	return parse(script.endsWith("\n") ? script : script + "\n").tree;
 }
 
-// Validate `script` against an explicit investable universe. The rules never load
-// the universe themselves; the caller supplies it (here a plain Set), baked into
-// the Validator exactly as the CLI does it.
-function validate(script: string, universe: string[]) {
-	return createDefaultValidator({ universe: new Set(universe) }).run(
-		treeOf(script),
-	);
+// A stand-in resolver whose universe query returns exactly `symbols`. The Validator
+// takes the resolver and the unknown-ticker rule pulls TICKERS_QUERY off it, so a
+// stub is all a rule test needs — no cache, no provider, no network.
+function resolverWith(symbols: string[]): TickerResolver {
+	return {
+		get: async () => ({ listing: symbols.map((symbol) => ({ symbol })) }),
+	} as unknown as TickerResolver;
+}
+
+// Validate `script` against a universe of `symbols`, going through the Validator
+// exactly as the CLI and facade do.
+function validate(script: string, symbols: string[]) {
+	return createDefaultValidator(resolverWith(symbols)).run(treeOf(script));
 }
 
 describe("unknownTickerRule", () => {
@@ -59,11 +65,9 @@ describe("unknownTickerRule", () => {
 		);
 	});
 
-	it("reports nothing when the universe is absent (nothing to check against)", async () => {
-		// No `universe` in the deps at all — the rule has nothing to check against.
-		expect(unknownTickerRule.validate({ tree: treeOf("+ NOPE, 50%\n") })).toEqual(
-			[],
-		);
+	it("flags every ticker when the universe is empty", async () => {
+		const diagnostics = await validate("+ AAPL, 50%\n", []);
+		expect(diagnostics.map((d) => d.message)).toEqual(["unknown ticker 'AAPL'"]);
 	});
 });
 
