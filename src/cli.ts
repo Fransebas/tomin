@@ -37,6 +37,7 @@ import { Position } from "./builtins/Position.js";
 import { Percentage } from "./models/Percentage.js";
 import TickerDataCollector from "./TickerDataCollector.js";
 import { isPageable, scrollTable } from "./pager.js";
+import { canonicalHash } from "./canonicalHash/index.js";
 import { compile, describeTokens, describeTree, parse } from "./parse.js";
 import { formatParseErrors } from "./parseErrors.js";
 import { createDefaultValidator, formatDiagnostics } from "./validation/index.js";
@@ -306,6 +307,32 @@ function cmdCompile(file: string, opts: CompileOptions): void {
 	}
 	console.error(formatParseErrors(result.errors, script, file));
 	process.exit(1);
+}
+
+type CanonicalHashOptions = { json: boolean; tokens: boolean };
+
+// Hash a script's canonical token form: the same script always prints the same
+// digest, but comments, whitespace and blank lines are stripped first so cosmetic
+// edits don't change it. Purely lexical — no resolver, no network, and a syntax
+// error doesn't stop it (it hashes whatever tokens the lexer produced). Prints the
+// bare hex by default so it pipes; `--json` wraps it, `--tokens` dumps the
+// canonical token list it was taken over.
+function cmdCanonicalHash(file: string, opts: CanonicalHashOptions): void {
+	const script = readFileSync(file, "utf8");
+	// One call yields the digest and the exact tokens it was taken over, so the
+	// `--tokens` dump can't disagree with the hash printed above it.
+	const { hash, tokens } = canonicalHash(script);
+	if (opts.json) {
+		const payload: Record<string, unknown> = { file, hash };
+		if (opts.tokens) payload.tokens = tokens;
+		console.log(JSON.stringify(payload, null, 2));
+		return;
+	}
+	console.log(hash);
+	if (opts.tokens) {
+		console.log("\n== canonical tokens ==");
+		for (const label of tokens) console.log(label);
+	}
 }
 
 type ValidateOptions = ResolverOptions & { json: boolean };
@@ -1162,6 +1189,28 @@ Examples:
   npm run cli -- validate portfolio.ps
   npm run cli -- lint portfolio.ps --json
   npm run cli -- validate portfolio.ps --cache cache.sqlite`,
+	);
+
+program
+	.command("canonical-hash")
+	.alias("hash")
+	.description("Print a stable hash of a script's canonical token form (no execution)")
+	.argument("<file>", "PortfolioScript file to hash")
+	.addOption(jsonOption("Print the result ({ file, hash }) as JSON"))
+	.option("--tokens", "Also print the canonical token list the hash is taken over", false)
+	.action(cmdCanonicalHash)
+	.addHelpText(
+		"after",
+		`
+The same script always hashes the same, but comments, whitespace and blank lines
+are stripped first (the hash is taken over the canonical token stream), so cosmetic
+edits don't change it — a meaningful edit (a different ticker or weight) does. Purely
+lexical: no network, and a syntax error still produces a hash. SHA-256 hex.
+
+Examples:
+  npm run cli -- canonical-hash portfolio.ps
+  npm run cli -- hash portfolio.ps --tokens
+  npm run cli -- canonical-hash portfolio.ps --json`,
 	);
 
 program

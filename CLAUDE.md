@@ -24,6 +24,7 @@ One entry point for testing the parts of the project by hand:
 | `npm run cli -- eval "<script>"` | Parse + interpret an inline script string |
 | `npm run cli -- compile <file>` | Check a script for syntax errors without running it (no network); exits 1 on any error |
 | `npm run cli -- parse <file>` | Dump the token stream + parse tree (no execution) |
+| `npm run cli -- canonical-hash <file>` | Print a stable SHA-256 of the script's canonical token form — same meaning hashes the same, ignoring comments/whitespace/blank lines (alias `hash`; `--tokens` dumps the canonical tokens) |
 | `npm run cli -- fetch <key>...` | Fetch ticker facts from the FMP provider |
 | `npm run cli -- -f "VOO.revenue"` | Shorthand for `fetch` |
 | `npm run cli -- seed` | Seed synthetic test tickers into the SQLite cache (see Test fixtures) |

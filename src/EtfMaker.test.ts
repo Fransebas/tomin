@@ -52,3 +52,22 @@ describe("EtfMaker.validate", () => {
 		expect(result.diagnostics).toEqual([]);
 	});
 });
+
+describe("EtfMaker.canonicalHash", () => {
+	let etf: EtfMaker;
+	beforeAll(async () => {
+		etf = await EtfMaker.fromHandle(await seededHandle());
+	});
+	afterAll(() => etf.close());
+
+	const base = "+ TEST_STOCK_A, 50%\n+ TEST_STOCK_B, 50%\n";
+
+	it("ignores comments and formatting but reflects a real edit", () => {
+		const reformatted =
+			"// two stocks\n+ TEST_STOCK_A,  50%\n\n+ TEST_STOCK_B, 50%";
+		const edited = "+ TEST_STOCK_A, 60%\n+ TEST_STOCK_B, 40%\n";
+		const baseHash = etf.canonicalHash(base).hash;
+		expect(etf.canonicalHash(reformatted).hash).toBe(baseHash);
+		expect(etf.canonicalHash(edited).hash).not.toBe(baseHash);
+	});
+});
