@@ -260,3 +260,44 @@ describe("type errors", () => {
 	it("throws when subtracting string from number", async () =>
 		await expect(evaluate('5 - "x"')).rejects.toThrow());
 });
+
+describe("if / else if", () => {
+	it("takes the if branch when its condition is true", async () =>
+		expect(await evaluate('if 1 < 2:\n  "if"\nend')).toBe("if"));
+
+	it("takes the first else if when the if is false", async () =>
+		expect(
+			await evaluate('if 1 > 2:\n  "if"\nelse if 1 < 2:\n  "e1"\nend'),
+		).toBe("e1"));
+
+	it("skips earlier else ifs and takes a later matching one", async () =>
+		expect(
+			await evaluate(
+				'if 1 > 2:\n  "if"\nelse if 2 > 3:\n  "e1"\nelse if 1 < 2:\n  "e2"\nend',
+			),
+		).toBe("e2"));
+
+	it("takes the first matching else if when several match", async () =>
+		expect(
+			await evaluate(
+				'if 1 > 2:\n  "if"\nelse if 1 < 2:\n  "e1"\nelse if 1 < 3:\n  "e2"\nend',
+			),
+		).toBe("e1"));
+
+	it("falls through to else when no else if matches", async () =>
+		expect(
+			await evaluate(
+				'if 1 > 2:\n  "if"\nelse if 2 > 3:\n  "e1"\nelse:\n  "else"\nend',
+			),
+		).toBe("else"));
+
+	it("returns null when nothing matches and there is no else", async () =>
+		expect(
+			await evaluate('if 1 > 2:\n  "if"\nelse if 2 > 3:\n  "e1"\nend'),
+		).toBe(null));
+
+	it("throws when an else if condition is not a boolean", async () =>
+		await expect(
+			evaluate('if 1 > 2:\n  "if"\nelse if 5:\n  "e1"\nend'),
+		).rejects.toThrow("must evaluate to a boolean"));
+});

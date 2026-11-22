@@ -5,12 +5,12 @@ import {
 	AndExprContext,
 	ArgumentsContext,
 	AtomContext,
+	BlockContext,
 	CallTrailerContext,
 	ChainedExprContext,
 	ComparisonExprContext,
 	DeclarationsContext,
 	DotTrailerContext,
-	Else_statementContext,
 	EqualityExprContext,
 	ExponentialExprContext,
 	Expr_statementContext,
@@ -27,7 +27,7 @@ import {
 	TrailerExprContext,
 	UnaryExprContext,
 	Var_declarationContext,
-	XorExprContext,
+	XorExprContext
 } from "./generated/PortfolioScriptParser.js";
 import PortfolioScriptVisitor from "./generated/PortfolioScriptVisitor.js";
 import { Callable, describeArity } from "./models/Callable.js";
@@ -170,23 +170,24 @@ export default class Interpreter extends PortfolioScriptVisitor<Promise<Value>> 
 			);
 		}
 		if (condition) {
-			let last: Value = null;
-			for (const stmt of ctx.statement_list()) {
-				last = await this.visit(stmt);
+			return await this.visit(ctx.block());
+		} else {
+			for (const elseif of ctx.elseif_clause_list()) {
+				const condition = await this.visit(elseif.expr());
+				if (typeof condition !== "boolean") {
+					throw new Error(
+						"Condition in if statement must evaluate to a boolean",
+					);
+				}
+				if (condition) {
+					return await this.visit(elseif.block());
+				}
 			}
-			return last;
-		} else if (ctx.else_statement()) {
-			return await this.visit(ctx.else_statement());
+			if (ctx.else_statement()) {
+				return await this.visit(ctx.else_statement()!.block());
+			}
 		}
 		return null;
-	};
-
-	visitElse_statement = async (ctx: Else_statementContext): Promise<Value> => {
-		let last: Value = null;
-		for (const stmt of ctx.statement_list()) {
-			last = await this.visit(stmt);
-		}
-		return last;
 	};
 
 	visitFor_statement = async (ctx: For_statementContext): Promise<Value> => {
@@ -199,17 +200,22 @@ export default class Interpreter extends PortfolioScriptVisitor<Promise<Value>> 
 		if (!isIterable(iterableExpression)) {
 			throw new Error(`Expression in for loop is not iterable`);
 		}
-
 		for (let iterableValue of await iterableExpression.toIterable()) {
 			// Rebind the loop variable each iteration; it is not a constant
 			// because we redefine it every pass over the sequence.
 			this.globalEnviroment.define(variable, iterableValue);
-			for (let statement of ctx.statement_list()) {
-				await this.visit(statement);
-			}
+			await this.visit(ctx.block());
 		}
 		return null;
 	};
+
+	visitBlock = async (ctx: BlockContext): Promise<Value> => {
+		let last: Value = null;
+		for (const stmt of ctx.statement_list()) {
+			last = await this.visit(stmt);
+		}
+		return last;
+	}
 
 	visitChainedExpr = async (ctx: ChainedExprContext): Promise<Value> => {
 		return await this.visit(ctx.chain_expr());

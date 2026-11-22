@@ -24,11 +24,15 @@ expr_statement: expr NEWLINE;
 // Those are special operators for some functions.
 line_function_call: op=(IDENTIFIER | '+' | '++' | '~' | '~~') arguments NEWLINE;
 
-if_statement: IF expr COLON statement* else_statement? END;
+if_statement: IF expr COLON block elseif_clause* else_statement? END;
 
-for_statement: FOR EACH IDENTIFIER IN expr COLON statement* END;
+elseif_clause: ELSE IF expr COLON block;
 
-else_statement: ELSE COLON statement*;
+else_statement: ELSE COLON block;
+
+for_statement: FOR EACH IDENTIFIER IN expr COLON block END;
+
+block: statement*;
 
 // Expressions, code that produces a value.
 expr:
