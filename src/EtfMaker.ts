@@ -25,7 +25,12 @@ import {
 	isRangedKey,
 	type PointTickerMetricKey,
 	type RangedTickerMetricKey,
+	TICKERS_QUERY,
 } from "./TickerResolver/models.js";
+import {
+	createDefaultValidator,
+	type ValidateResult,
+} from "./validation/index.js";
 import type { ResolverHandle } from "./TickerResolver/createResolver.js";
 import type {
 	PointQueryResponse,
@@ -121,6 +126,31 @@ export class EtfMaker {
 		// statements with NEWLINE, so a missing final one would trip error recovery
 		// and report a spurious error.
 		return compile(script.endsWith("\n") ? script : script + "\n");
+	}
+
+	/**
+	 * Validate a script: everything `compile` checks (syntax), plus a semantic pass
+	 * running the validation rule set — today, flagging any ticker not in the
+	 * investable universe. Unlike `compile` this needs the universe, so it opens the
+	 * resolver (cache -> provider, like `collect`): a cold cache falls through to the
+	 * provider. Returns `{ ok, errors, diagnostics }`; `ok` is true only when both
+	 * are empty. Never throws for a bad script — problems come back in the result.
+	 * Rendering is the caller's job (see `formatParseErrors` / `formatDiagnostics`).
+	 */
+	async validate(script: string): Promise<ValidateResult> {
+		// Same trailing-newline guarantee as `run`/`compile`.
+		const parsed = parse(script.endsWith("\n") ? script : script + "\n");
+		// Syntax gate: a tree built through error recovery isn't worth checking
+		// tickers against, and we don't scan the universe for a script that won't run.
+		if (parsed.errors.length > 0) {
+			return { ok: false, errors: parsed.errors, diagnostics: [] };
+		}
+		const { listing } = await this.resolver.get(TICKERS_QUERY);
+		const universe = new Set(listing.map((l) => l.symbol));
+		const diagnostics = await createDefaultValidator({ universe }).run(
+			parsed.tree,
+		);
+		return { ok: diagnostics.length === 0, errors: [], diagnostics };
 	}
 
 	/**

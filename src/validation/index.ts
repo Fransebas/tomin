@@ -4,6 +4,7 @@
 export type {
 	Diagnostic,
 	Severity,
+	ValidateResult,
 	ValidationContext,
 	ValidationDeps,
 	ValidationRule,

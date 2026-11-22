@@ -4,6 +4,7 @@
 // receives a context and hands back findings, nothing more.
 
 import type { ProgramContext } from "../generated/PortfolioScriptParser.js";
+import type { ParseError } from "../parse.js";
 
 // Whether a finding should fail the run or merely warn. Only "error" is produced
 // today; "warning" exists so a future rule can flag something non-fatal without a
@@ -60,3 +61,13 @@ export interface ValidationRule {
 	name: string;
 	validate(ctx: ValidationContext): Diagnostic[] | Promise<Diagnostic[]>;
 }
+
+// The outcome of a full validate pass: the syntax errors from the parse gate plus
+// the rule diagnostics (only computed when syntax is clean — a tree built through
+// error recovery isn't worth checking). `ok` is true only when both are empty.
+// Mirrors parse.ts's CompileResult, extended with the semantic layer.
+export type ValidateResult = {
+	ok: boolean;
+	errors: ParseError[];
+	diagnostics: Diagnostic[];
+};

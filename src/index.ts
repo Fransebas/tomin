@@ -16,6 +16,15 @@ export type { Value } from "./models/Value.js";
 // Compile diagnostics returned by EtfMaker.compile.
 export type { CompileResult, ParseError } from "./parse.js";
 
+// Validation: the result and diagnostic shapes EtfMaker.validate returns, plus the
+// renderer a caller uses to turn diagnostics into a caret report.
+export type {
+	Diagnostic,
+	Severity,
+	ValidateResult,
+} from "./validation/index.js";
+export { formatDiagnostics } from "./validation/index.js";
+
 // Back-test result shapes.
 export type {
 	BacktestResult,
