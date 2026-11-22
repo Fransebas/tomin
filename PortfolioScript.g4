@@ -17,6 +17,8 @@ statement:
 	| line_function_call
 	| if_statement
 	| for_statement
+	| break_statement
+	| continue_statement
 	| NEWLINE;
 
 expr_statement: expr NEWLINE;
@@ -32,7 +34,13 @@ else_statement: ELSE COLON block;
 
 for_statement: FOR EACH IDENTIFIER IN expr COLON block END;
 
-block: statement*;
+// Loop flow control statements
+
+break_statement: BREAK NEWLINE;
+
+continue_statement: CONTINUE NEWLINE;
+
+block: declarations*;
 
 // Expressions, code that produces a value.
 expr:
@@ -88,6 +96,8 @@ IF: 'if';
 ELSE: 'else';
 FOR: 'for';
 EACH: 'each';
+BREAK: 'break';
+CONTINUE: 'continue';
 IN: 'in';
 END: 'end';
 PERCENT: '%';

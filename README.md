@@ -96,8 +96,19 @@ const etf = await EtfMaker.create(/* resolver options */);
 ### Variable scoping
 
 PortfolioScript has a single, flat (global) scope: a variable assigned with
-`name = expr` lives for the rest of the script. There is one deliberate
-exception.
+`name = expr` lives for the rest of the script. This holds no matter where the
+assignment appears — a variable assigned inside an `if` or `for each` body is
+**not** local to that block; it persists after the block ends, just as in
+Python:
+
+```
+if cond:
+  temp = computeSomething()   // "temp" is readable after the `end`
+end
+temp
+```
+
+There is one deliberate exception.
 
 #### `for each` loop variables are scoped to the loop
 

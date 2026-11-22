@@ -154,3 +154,98 @@ describe("ETF holdings carry their stock", () => {
 		await expect(bare.get("stock")).rejects.toThrow();
 	});
 });
+
+// `break` and `continue` inside `for each`. TEST_ETF_A holds TEST_STOCK_A..E in
+// that order (net_income 100/200/300/400/500); each `h` carries `.stock` so the
+// body can filter on a fundamental and add the stock back. The portfolio is the
+// only observable side effect of a loop (loops return null, and a block can't bind
+// a variable), so every case asserts on which holdings survived.
+describe("for each: break and continue", () => {
+	it("break stops the loop after the current iteration", async () => {
+		const portfolio = await evaluatePortfolio(
+			`for each h in TEST_ETF_A:
+				+ h.stock, 10%
+				break
+			end
+			PORTFOLIO`,
+		);
+		// Only the first holding is added; break exits before B..E.
+		expect(await resolved(portfolio)).toEqual([["TEST_STOCK_A", 10]]);
+	});
+
+	it("a conditional break exits the whole loop, not just the iteration", async () => {
+		const portfolio = await evaluatePortfolio(
+			`for each h in TEST_ETF_A:
+				if h.stock.net_income >= 300:
+					break
+				end
+				+ h.stock, 10%
+			end
+			PORTFOLIO`,
+		);
+		// A (100) and B (200) are added; at C (300) the loop breaks before the add,
+		// and D/E are never visited.
+		expect(await resolved(portfolio)).toEqual([
+			["TEST_STOCK_A", 10],
+			["TEST_STOCK_B", 10],
+		]);
+	});
+
+	it("continue skips the rest of the iteration but keeps looping", async () => {
+		const portfolio = await evaluatePortfolio(
+			`for each h in TEST_ETF_A:
+				if h.stock.net_income < 300:
+					continue
+				end
+				+ h.stock, 10%
+			end
+			PORTFOLIO`,
+		);
+		// A/B are skipped by continue before the add; C/D/E fall through to it.
+		expect(await resolved(portfolio)).toEqual([
+			["TEST_STOCK_C", 10],
+			["TEST_STOCK_D", 10],
+			["TEST_STOCK_E", 10],
+		]);
+	});
+
+	it("break only exits the innermost loop", async () => {
+		const portfolio = await evaluatePortfolio(
+			`for each h in TEST_ETF_A:
+				for each g in TEST_ETF_A:
+					break
+				end
+				+ h.stock, 10%
+			end
+			PORTFOLIO`,
+		);
+		// The inner break stops only the inner loop; the outer loop still visits
+		// all five holdings and adds each one.
+		expect(await resolved(portfolio)).toEqual([
+			["TEST_STOCK_A", 10],
+			["TEST_STOCK_B", 10],
+			["TEST_STOCK_C", 10],
+			["TEST_STOCK_D", 10],
+			["TEST_STOCK_E", 10],
+		]);
+	});
+
+	it("continue in an inner loop does not disturb the outer loop", async () => {
+		const portfolio = await evaluatePortfolio(
+			`for each h in TEST_ETF_A:
+				for each g in TEST_ETF_A:
+					continue
+				end
+				+ h.stock, 10%
+			end
+			PORTFOLIO`,
+		);
+		expect(await resolved(portfolio)).toEqual([
+			["TEST_STOCK_A", 10],
+			["TEST_STOCK_B", 10],
+			["TEST_STOCK_C", 10],
+			["TEST_STOCK_D", 10],
+			["TEST_STOCK_E", 10],
+		]);
+	});
+});

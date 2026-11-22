@@ -1,5 +1,6 @@
 import { BuiltinsRegistry } from "./builtins/BuiltinsRegistry.js";
 import { Enviroment } from "./Enviroment.js";
+import { BreakStatement, ContinueStatement } from "./FlowExceptions/FlowExceptions.js";
 import {
 	AdditiveExprContext,
 	AndExprContext,
@@ -82,9 +83,19 @@ export default class Interpreter extends PortfolioScriptVisitor<Promise<Value>> 
 	}
 
 	public async interpret(tree: ProgramContext): Promise<Value> {
-		let value = await this.visit(tree);
-		this.resolverHandle.flush();
-		return value;
+		try {
+			let value = await this.visit(tree);
+			this.resolverHandle.flush();
+			return value;
+		} catch (e) {
+			if (e instanceof ContinueStatement) {
+				throw new Error("Continue statement outside of loop");
+			}
+			if (e instanceof BreakStatement) {
+				throw new Error("Break statement outside of loop");
+			}
+			throw e;
+		}
 	}
 
 	// Release the resolver's cache. The sqlite image lives in WASM memory, so
@@ -115,12 +126,22 @@ export default class Interpreter extends PortfolioScriptVisitor<Promise<Value>> 
 		return null;
 	};
 
+	visitBreak_statement = async (ctx: any): Promise<Value> => {
+		throw new BreakStatement();
+	}
+
+	visitContinue_statement = async (ctx: any): Promise<Value> => {
+		throw new ContinueStatement();
+	}
+
 	visitStatement = async (ctx: StatementContext): Promise<Value> => {
 		if (ctx.expr_statement()) return await this.visit(ctx.expr_statement());
 		if (ctx.line_function_call())
 			return await this.visit(ctx.line_function_call());
 		if (ctx.if_statement()) return await this.visit(ctx.if_statement());
 		if (ctx.for_statement()) return await this.visit(ctx.for_statement());
+		if (ctx.break_statement()) return await this.visit(ctx.break_statement());
+		if (ctx.continue_statement()) return await this.visit(ctx.continue_statement());
 		return null;
 	};
 
@@ -204,11 +225,23 @@ export default class Interpreter extends PortfolioScriptVisitor<Promise<Value>> 
 
 		try {
 			for (let iterableValue of await iterableExpression.toIterable()) {
-				// Rebind the loop variable each iteration; it is not a constant
-				// because we redefine it every pass over the sequence.
-				this.globalEnviroment.define(variable, iterableValue);
-				await this.visit(ctx.block());
+				try {
+					// Rebind the loop variable each iteration; it is not a constant
+					// because we redefine it every pass over the sequence.
+					this.globalEnviroment.define(variable, iterableValue);
+					await this.visit(ctx.block());
+				} catch (e) {
+					if (e instanceof ContinueStatement) {
+						continue;
+					}
+					throw e;
+				}
 			}
+		} catch (e) {
+			if (e instanceof BreakStatement) {
+				return null;
+			}
+			throw e;
 		} finally {
 			// This ensures the loop varible can't be used outside the loop context.
 			this.globalEnviroment.remove(variable);
@@ -218,8 +251,8 @@ export default class Interpreter extends PortfolioScriptVisitor<Promise<Value>> 
 
 	visitBlock = async (ctx: BlockContext): Promise<Value> => {
 		let last: Value = null;
-		for (const stmt of ctx.statement_list()) {
-			last = await this.visit(stmt);
+		for (const dclr of ctx.declarations_list()) {
+			last = await this.visit(dclr);
 		}
 		return last;
 	}
