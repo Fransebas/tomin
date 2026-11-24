@@ -1,5 +1,5 @@
 {
-  "name": "etfMaker",
+  "name": "tomin",
   "version": "1.0.0",
   "type": "module",
   "main": "./dist/index.js",
@@ -22,7 +22,7 @@
     "dist"
   ],
   "bin": {
-    "etfmaker": "./dist/cli.js"
+    "tomin": "./dist/cli.js"
   },
   "scripts": {
     "antlr": "java -jar antlr-4.13.2-complete.jar -Dlanguage=TypeScript -visitor -o ./src/generated PortfolioScript.g4",
@@ -31,7 +31,7 @@
     "clean": "rm -rf ./src/generated",
     "start": "tsx src/main.ts",
     "cli": "tsx src/cli.ts",
-    "build:bin": "bun build --compile ./src/cli.ts --outfile bin/etfmaker",
+    "build:bin": "bun build --compile ./src/cli.ts --outfile bin/tomin",
     "playground": "tsx src/playground.ts",
     "build-prices": "tsx src/TickerResolver/providers/local/buildLocalPriceDb.ts",
     "test": "vitest run",

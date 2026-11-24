@@ -7,7 +7,7 @@
 // imported directly, so the bundler only sees browser-safe code.
 //
 // The result is the same { resolver, flush, close } shape the Node builder
-// returns, so EtfMaker.fromHandle can't tell which one assembled it.
+// returns, so Tomin.fromHandle can't tell which one assembled it.
 
 import {
 	WebDataProvider,

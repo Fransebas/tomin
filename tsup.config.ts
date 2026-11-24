@@ -18,7 +18,7 @@ async function restoreNodeSqlite(dir: string): Promise<void> {
 }
 
 // WEB-only: redirect the Node resolver module to its throwing browser stub, so
-// the dynamic import in EtfMaker.create / Interpreter.create doesn't pull the
+// the dynamic import in Tomin.create / Interpreter.create doesn't pull the
 // Node provider factory (local DB, node:sqlite, process.env) into the web graph.
 // Matches `.../createResolver.js` but not `.../createWebResolver.js`.
 const stubNodeResolver = {

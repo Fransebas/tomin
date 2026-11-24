@@ -1,4 +1,4 @@
-# etfMaker
+# Tomin
 
 A DSL (PortfolioScript) for describing ETF/portfolio allocation strategies, with an ANTLR4 grammar and a TypeScript interpreter.
 

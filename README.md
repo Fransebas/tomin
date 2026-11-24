@@ -1,26 +1,26 @@
-# etfMaker
+# Tomin
 
 A DSL (PortfolioScript) for describing ETF/portfolio allocation strategies, with
 an ANTLR4 grammar and a TypeScript interpreter. Ships two entry points:
 
-- **`etfMaker`** — the Node build. Full data layer, including the local history
+- **`tomin`** — the Node build. Full data layer, including the local history
   DB provider (`node:sqlite`) and the vendor API providers.
-- **`etfMaker/web`** — the browser build. The data layer is browser-safe: an
+- **`tomin/web`** — the browser build. The data layer is browser-safe: an
   OPFS-backed sqlite-wasm cache plus a `WebDataProvider` that proxies to your
   own backend instead of holding vendor API keys.
 
 ## Install
 
 ```sh
-npm install etfMaker
+npm install tomin
 ```
 
 ### Browser usage requires `@sqlite.org/sqlite-wasm`
 
-The web build (`etfMaker/web`) stores its ticker cache in the browser via
+The web build (`tomin/web`) stores its ticker cache in the browser via
 [`@sqlite.org/sqlite-wasm`](https://www.npmjs.com/package/@sqlite.org/sqlite-wasm).
 It is declared as an **optional peer dependency** — Node-only consumers don't
-need it, but if you import `etfMaker/web` you must install it yourself so your
+need it, but if you import `tomin/web` you must install it yourself so your
 app controls the version and how the WASM asset is bundled:
 
 ```sh
@@ -79,16 +79,16 @@ module.exports = {
 
 ```ts
 // Browser
-import { createWebEtfMaker } from "etfMaker/web";
+import { createWebTomin } from "tomin/web";
 
-const etf = await createWebEtfMaker({ /* WebDataProvider options */ });
+const etf = await createWebTomin({ /* WebDataProvider options */ });
 ```
 
 ```ts
 // Node
-import { EtfMaker } from "etfMaker";
+import { Tomin } from "tomin";
 
-const etf = await EtfMaker.create(/* resolver options */);
+const etf = await Tomin.create(/* resolver options */);
 ```
 
 ## Language notes

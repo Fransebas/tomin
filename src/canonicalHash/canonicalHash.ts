@@ -94,7 +94,7 @@ export type CanonicalHash = {
 //
 // Async because it hashes via Web Crypto (`crypto.subtle.digest`), the one SHA-256
 // that exists in both Node and the browser — `node:crypto` would drag a Node-only
-// builtin into the web bundle, where EtfMaker (which re-exports this) ships. The
+// builtin into the web bundle, where Tomin (which re-exports this) ships. The
 // digest is byte-identical to any other SHA-256 over the same UTF-8 bytes, so hashes
 // from the earlier node:crypto implementation stay stable.
 export async function canonicalHash(script: string): Promise<CanonicalHash> {

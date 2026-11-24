@@ -1,5 +1,5 @@
 // Public surface of the PortfolioScript CodeMirror extension, published as the
-// `etfMaker/codemirror` subpath. The whole feature is contained in this folder;
+// `tomin/codemirror` subpath. The whole feature is contained in this folder;
 // deleting it affects nothing but this one export.
 
 export {

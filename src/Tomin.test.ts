@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { EtfMaker } from "./EtfMaker.js";
+import { Tomin } from "./Tomin.js";
 import type { ResolverHandle } from "./TickerResolver/createResolver.js";
 import { createSqlCache } from "./TickerResolver/sqlite/engines/sqlCacheFactory.js";
 import { TickerResolverImp } from "./TickerResolver/TickerResolver.js";
@@ -21,10 +21,10 @@ async function seededHandle(): Promise<ResolverHandle> {
 	return { resolver: new TickerResolverImp(provider, cache), flush, close };
 }
 
-describe("EtfMaker.validate", () => {
-	let etf: EtfMaker;
+describe("Tomin.validate", () => {
+	let etf: Tomin;
 	beforeAll(async () => {
-		etf = await EtfMaker.fromHandle(await seededHandle());
+		etf = await Tomin.fromHandle(await seededHandle());
 	});
 	afterAll(() => etf.close());
 
@@ -53,10 +53,10 @@ describe("EtfMaker.validate", () => {
 	});
 });
 
-describe("EtfMaker.canonicalHash", () => {
-	let etf: EtfMaker;
+describe("Tomin.canonicalHash", () => {
+	let etf: Tomin;
 	beforeAll(async () => {
-		etf = await EtfMaker.fromHandle(await seededHandle());
+		etf = await Tomin.fromHandle(await seededHandle());
 	});
 	afterAll(() => etf.close());
 

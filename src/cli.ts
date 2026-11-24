@@ -1062,7 +1062,7 @@ function printEntries(
 
 const program = new Command();
 
-program.name("etfmaker").description("etfmaker dev CLI").showHelpAfterError();
+program.name("tomin").description("tomin dev CLI").showHelpAfterError();
 
 // Each shared flag is built by one factory so its spelling and default can't
 // drift between commands; only wording (and the cache-tier source default)

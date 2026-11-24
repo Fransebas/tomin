@@ -1,4 +1,4 @@
-// The programmatic front door to etfMaker, for projects that import this one.
+// The programmatic front door to Tomin, for projects that import this one.
 //
 // It mirrors the dev CLI's vocabulary (run a script, back-test it, query ticker
 // data) but not its contract: every method returns domain data, never prints or
@@ -42,7 +42,7 @@ import type {
 } from "./TickerResolver/TickerResolver.js";
 import TickerDataCollector from "./TickerDataCollector.js";
 
-export interface EtfMakerOptions {
+export interface TominOptions {
 	/** SQLite cache file for the resolver. Default `"cache.sqlite"`. */
 	cache?: string;
 	/** Data provider backing a cache miss. Default `"combined:alphavantage"`. */
@@ -63,7 +63,7 @@ export interface BacktestOptions {
 // The resolver flavour the back-test calculators and `.resolver` expose.
 type Resolver = TickerResolverImp;
 
-export class EtfMaker {
+export class Tomin {
 	private constructor(
 		private readonly handle: ResolverHandle,
 		private readonly interpreter: Interpreter,
@@ -74,7 +74,7 @@ export class EtfMaker {
 	 * it. Throws before touching the cache if the source is unknown or its API key
 	 * is missing (see createProvider).
 	 */
-	static async create(opts: EtfMakerOptions = {}): Promise<EtfMaker> {
+	static async create(opts: TominOptions = {}): Promise<Tomin> {
 		// Dynamic import so the Node-only provider factory (local/combined,
 		// node:sqlite, process.env) never lands in a web bundle's static graph.
 		// The browser path uses createWebTickerResolver + fromHandle instead.
@@ -86,7 +86,7 @@ export class EtfMaker {
 			opts.source ?? "combined:alphavantage",
 			opts.verbose ?? false,
 		);
-		return EtfMaker.fromHandle(handle);
+		return Tomin.fromHandle(handle);
 	}
 
 	/**
@@ -94,9 +94,9 @@ export class EtfMaker {
 	 * `createOfflineTickerResolver()` for tests, or a shared handle. The caller
 	 * owns that handle's lifecycle; `close()` here will still flush and release it.
 	 */
-	static async fromHandle(handle: ResolverHandle): Promise<EtfMaker> {
+	static async fromHandle(handle: ResolverHandle): Promise<Tomin> {
 		const interpreter = await Interpreter.createWithHandle(handle);
-		return new EtfMaker(handle, interpreter);
+		return new Tomin(handle, interpreter);
 	}
 
 	/** The low-level resolver, for anything the facade doesn't wrap. */
