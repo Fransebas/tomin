@@ -168,11 +168,35 @@ export class TickerResolverImp implements TickerResolver {
 		resolvedKeysMap[key] = resolvedKey;
 
 		if (keyKind(key) === "range") {
-			// TODO: for now we will always fetch the range from the provider.
-			// We need to hanlde gaps in the cache and fetch only the missing data from the provider.
-			let entries = await this.provider.fetch(resolvedKey);
-			await this.cache.put(entries);
-			return toResolverResponse(resolvedKey, entries, resolvedKeysMap);
+			let resp = await this.cache.get(resolvedKey as RangedTickerMetricKey);
+			// HIT (fully covered) and PARTIAL (covered except the still-forming
+			// current week — nothing truly absent) both serve straight from cache.
+			// Only a MISS — a week with no data at all — triggers a fetch.
+			if (resp.status !== CacheResponseStatus.MISS) {
+				return toResolverResponse(resolvedKey, resp.entries, resolvedKeysMap);
+			}
+			// ============================ WARNING ============================
+			// On a MISS we are DELIBERATELY not clever: we do NOT look at which
+			// sub-ranges the cache says are missing (`resp.missing`) and fetch only
+			// those. We refetch the ENTIRE requested window and store it.
+			//
+			// This is only acceptable because every price provider today IGNORES the
+			// requested window and returns the ticker's WHOLE available history in a
+			// single call (see providers/*.ts and readme.md "Range fetching"). So
+			// asking for one missing month costs exactly the same as asking for
+			// everything, and one store fills every gap at once.
+			//
+			// The day a provider honours the window — fetching only what is asked —
+			// this becomes a waste (refetching years to fill a day) and must be
+			// replaced with gap-aware fetching driven by `resp.missing`, which the
+			// cache already computes for exactly this future.
+			// =================================================================
+			const fetched = await this.provider.fetch(resolvedKey as RangedTickerMetricKey);
+			const putResponse = await this.cache.put(fetched);
+			if (putResponse.error) {
+				console.error(`Cache put error for key ${resolvedKey}: ${putResponse.error}`);
+			}
+			return toResolverResponse(resolvedKey, fetched, resolvedKeysMap);
 		}
 
 		let cacheResponse = await this.cache.get(resolvedKey);

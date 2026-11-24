@@ -7,12 +7,15 @@ import {
 	RangedTickerMetricKey,
 	TickersQuery,
 	TICKERS_QUERY,
+	calendarBuckets,
+	classifyCoverage,
 	fundamentalsKey,
 	isRangedKey,
 	isTickersQuery,
 	parsePointKey,
 	parseRangeKey,
 	parseTickersFilter,
+	priceRangeKey,
 	WriteEntry,
 } from "../models";
 import { TickerListing, TickerType } from "../TickerDataProvider";
@@ -21,6 +24,7 @@ import {
 	CachePutResponse,
 	CacheResponse,
 	CacheResponseStatus,
+	RangeCacheResponse,
 	TickerCache,
 } from "../TickerCache";
 
@@ -116,6 +120,26 @@ const RANGE_SCHEMA = GRANULARITIES.map(
 ) WITHOUT ROWID;`,
 );
 
+// ---- Range coverage: which calendar periods have been fully fetched ----
+//
+// `range_bar_*` stores the bars; this table stores WHICH WINDOWS we trust them
+// to be complete over, as calendar buckets (`2026`, `2026-05`, `2026-05-07` —
+// the level is implied by the shape). A bucket means "this whole period was
+// fetched"; a weekend or holiday inside it has no bar and that is correct. A
+// ranged read classifies the days it asks for against these buckets (see
+// models.ts `classifyCoverage`): a week with no data at all is a MISS, the
+// still-forming current week is a PARTIAL, everything else a HIT — so legitimate
+// non-trading gaps never look like misses. No timestamps live here: freshness is
+// expressed structurally (an empty week past the data drives the re-fetch), so
+// the cache carries no clock.
+const COVERAGE_SCHEMA = `CREATE TABLE IF NOT EXISTS range_coverage (
+  ticker      TEXT    NOT NULL,
+  metric      TEXT    NOT NULL,
+  granularity TEXT    NOT NULL,
+  bucket      TEXT    NOT NULL,
+  PRIMARY KEY (ticker, metric, granularity, bucket)
+) WITHOUT ROWID;`;
+
 // One range_bar row -> the canonical PriceBar. `date`/`close` are NOT NULL; every
 // other column is re-omitted (not set to null) when NULL, so a bar round-trips to
 // the same shape the provider wrote — matching how readTickerListings drops
@@ -142,16 +166,18 @@ export class SqliteTickerCache implements TickerCache {
 
 	// Creates the schema (idempotent) and returns the cache.
 	static create(db: SqlDatabase): SqliteTickerCache {
-		for (const statement of [...SCHEMA, ...RANGE_SCHEMA]) db.exec(statement);
+		for (const statement of [...SCHEMA, ...RANGE_SCHEMA, COVERAGE_SCHEMA]) {
+			db.exec(statement);
+		}
 		return new SqliteTickerCache(db);
 	}
 
 	async get(key: PointTickerMetricKey): Promise<CacheResponse>;
-	async get(key: RangedTickerMetricKey): Promise<CacheResponse>;
+	async get(key: RangedTickerMetricKey): Promise<RangeCacheResponse>;
 	async get(query: TickersQuery): Promise<CacheResponse>;
 	async get(
 		key: AllTickerMetricKey | TickersQuery,
-	): Promise<CacheResponse> {
+	): Promise<CacheResponse | RangeCacheResponse> {
 		const timestamp = Date.now();
 		try {
 			if (isTickersQuery(key)) {
@@ -171,16 +197,15 @@ export class SqliteTickerCache implements TickerCache {
 				};
 			}
 			if (isRangedKey(key)) {
-				// A ranged read is a date-window scan over the fanned-out bars. The
-				// key's from/to (either may be absent) bound the window; absent means
-				// unbounded on that side, so `@VOO.price.daily` with no bounds returns
-				// the whole stored series. Granularity, unlike the bounds, is required
-				// (an abbreviated key is rejected below). No bars in the window is a
-				// MISS — the caller can't
-				// distinguish "nothing cached" from "wrong window" any other way, and
-				// the resolver then falls through to the provider. The single entry
-				// echoes the requested key with the PriceBar[] window as its value,
-				// mirroring the one-entry-per-series shape a provider hands back.
+				// A ranged read scans the fanned-out bars for the window AND decides
+				// hit/miss from the coverage table, not from whether bars exist: a day
+				// with no bar inside a completed bucket is a non-trading day, not a gap.
+				// The key's from/to bound the window; granularity is required (an
+				// abbreviated key is rejected below). The single entry echoes the
+				// requested key with the PriceBar[] window as its value, mirroring the
+				// one-entry-per-series shape a provider hands back. Bars are returned
+				// even on a MISS so the resolver can hand back best-effort data when a
+				// gap turns out to be unfetchable.
 				const { ticker, metric, granularity, from, to } = parseRangeKey(key);
 				if (granularity === undefined) {
 					return {
@@ -188,6 +213,7 @@ export class SqliteTickerCache implements TickerCache {
 						error:
 							"Abbreviated key has no granularity, cache doesn't support abbreviations",
 						entries: [],
+						missing: [],
 					};
 				}
 				const bars = this.readRangeBars(
@@ -197,13 +223,35 @@ export class SqliteTickerCache implements TickerCache {
 					from,
 					to,
 				);
-				if (bars.length === 0) {
-					return { status: CacheResponseStatus.MISS, entries: [] };
+				const entries =
+					bars.length === 0 ? [] : [{ key, timestamp, value: bars }];
+
+				// An unbounded window (either bound absent) can't be checked against
+				// finite coverage buckets, so fall back to a plain presence test. The
+				// resolver always fills both bounds; this path is only a direct
+				// windowless cache read (e.g. a debug inspection).
+				if (from === undefined || to === undefined) {
+					return bars.length === 0
+						? { status: CacheResponseStatus.MISS, entries, missing: [] }
+						: { status: CacheResponseStatus.HIT, entries, missing: [] };
 				}
-				return {
-					status: CacheResponseStatus.HIT,
-					entries: [{ key, timestamp, value: bars }],
-				};
+
+				// Classify the window against the coverage buckets (no clock — "now" is
+				// only the `to` bound). An empty week in the window is a real hole
+				// (MISS); the still-forming current week is a PARTIAL the resolver
+				// serves as-is; a window reaching before our earliest data is forgiven.
+				const buckets = this.readCoverageBuckets(ticker, metric, granularity);
+				const { partial, missing } = classifyCoverage(from, to, buckets);
+				const missingKeys = missing.map((g) =>
+					priceRangeKey(ticker, metric, g.start, g.end, granularity),
+				);
+				const status =
+					missingKeys.length > 0
+						? CacheResponseStatus.MISS
+						: partial.length > 0
+							? CacheResponseStatus.PARTIAL
+							: CacheResponseStatus.HIT;
+				return { status, entries, missing: missingKeys };
 			}
 			const { ticker, metric, period } = parsePointKey(key);
 			if (period === undefined) {
@@ -308,6 +356,10 @@ export class SqliteTickerCache implements TickerCache {
 					metric,
 					bars as PriceBar[],
 				);
+				// Record which calendar periods this fetch completed, derived from the
+				// bars themselves (see writeCoverage). This is the cache's private
+				// business — providers still hand back the bare windowless key.
+				this.writeCoverage(ticker, metric, granularity, bars as PriceBar[]);
 				return undefined;
 			}
 			const { ticker, metric, period } = parsePointKey(entry.key);
@@ -378,6 +430,19 @@ export class SqliteTickerCache implements TickerCache {
 				for (const table of tables) {
 					this.db.exec(`DELETE FROM ${table} WHERE ${where}`, bind);
 					deleted += this.db.changes();
+				}
+				// Forget coverage for the affected granularity(ies) too, so a later
+				// read re-fetches rather than trusting coverage for bars we just
+				// removed. Cleared whole regardless of from/to: over-clearing only
+				// costs a re-fetch, it never serves stale data. Not added to `deleted`
+				// (that counts bar rows, the caller-visible unit).
+				const granularities =
+					granularity === undefined ? GRANULARITIES : [granularity];
+				for (const g of granularities) {
+					this.db.exec(
+						"DELETE FROM range_coverage WHERE ticker=$t AND metric=$m AND granularity=$g",
+						{ $t: ticker, $m: metric, $g: g },
+					);
 				}
 				return { deleted };
 			}
@@ -485,6 +550,62 @@ export class SqliteTickerCache implements TickerCache {
 						$v: bar.volume ?? null,
 						$ts: ts,
 					});
+				}
+			});
+		} finally {
+			stmt.finalize();
+		}
+	}
+
+	// The completed calendar buckets stored for a series (see COVERAGE_SCHEMA).
+	// Order is irrelevant — classifyCoverage turns them back into intervals and
+	// merges them — so this is a plain unordered read. An uncovered series comes
+	// back empty.
+	private readCoverageBuckets(
+		ticker: string,
+		metric: string,
+		granularity: Granularity,
+	): string[] {
+		const rows = this.db.all(
+			"SELECT bucket FROM range_coverage WHERE ticker=$t AND metric=$m AND granularity=$g",
+			{ $t: ticker, $m: metric, $g: granularity },
+		);
+		return rows.map((r) => r.bucket as string);
+	}
+
+	// Records the calendar periods a just-stored series completed. The span is
+	// taken naively from the bars' own dates (min..max): a provider hands back
+	// everything it has for the window in one shot, so that span is treated as
+	// fully fetched — weekends and holidays inside it are genuine non-trading
+	// days, not gaps. `calendarBuckets` tiles the span into the minimal set of
+	// year/month/day buckets (whole interior periods roll up; the partial edges
+	// land as day buckets), and each is upserted. An empty / dateless series
+	// records nothing. One transaction over a prepared statement, matching
+	// writeRangeBars.
+	private writeCoverage(
+		ticker: string,
+		metric: string,
+		granularity: Granularity,
+		bars: PriceBar[],
+	): void {
+		let min: string | undefined;
+		let max: string | undefined;
+		for (const bar of bars) {
+			if (bar == null || typeof bar.date !== "string") continue;
+			if (min === undefined || bar.date < min) min = bar.date;
+			if (max === undefined || bar.date > max) max = bar.date;
+		}
+		if (min === undefined || max === undefined) return;
+
+		const stmt = this.db.prepare(
+			`INSERT INTO range_coverage (ticker, metric, granularity, bucket)
+       VALUES ($t, $m, $g, $b)
+       ON CONFLICT(ticker, metric, granularity, bucket) DO NOTHING`,
+		);
+		try {
+			this.db.transaction(() => {
+				for (const bucket of calendarBuckets(min!, max!)) {
+					stmt.run({ $t: ticker, $m: metric, $g: granularity, $b: bucket });
 				}
 			});
 		} finally {

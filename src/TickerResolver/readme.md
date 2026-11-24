@@ -3,6 +3,11 @@
 Keys are canonical strings that address a single fact (point) or a series (range).
 Same string in → same value out. The backing store is irrelevant to the format.
 
+> This file is the **key-format spec**. For how the resolver and the price cache
+> actually work — the tiers, the coverage model, HIT/PARTIAL/MISS — see
+> [`caching.md`](./caching.md); for worked `get()` examples see
+> [`dataflow.md`](./dataflow.md).
+
 ## Three kinds
 
 | Kind     | Sigil       | Method     | Example                                        |
@@ -128,6 +133,52 @@ allows 25 requests a day on the free tier, and this is one of them.
 
 - `granularity` — `daily` | `weekly` | `monthly`
 - `from` / `to` — ISO dates, joined by the literal `.to.`
+
+### Range fetching & caching (a deliberate, provider-dependent shortcut)
+
+> ⚠️ **Every price provider today ignores the requested window and returns the
+> ticker's WHOLE available history in one call** (Alpaca from a fixed `start`,
+> the local Stooq dump in full, Alpha Vantage ~20y). Two things lean on this:
+
+1. **Coverage markers, and a clock-free HIT / PARTIAL / MISS.** On a write the
+   cache records which calendar periods it now holds, as hierarchical buckets
+   (`@VOO.price.daily.2026`, `.2026-05`, `.2026-05-07` — level implied by shape)
+   in the `range_coverage` table, derived naively from the bars' own min/max
+   dates (so weekends and holidays *inside* the span still count as covered — they
+   simply never traded). A read then classifies the days the window asks for
+   against those buckets, grouped by **ISO week** (`classifyCoverage` in
+   `models.ts`), with **no clock** — "now" enters only as the query's `to` bound:
+   - **HIT** — every asked-for day is covered.
+   - **PARTIAL** — the only uncovered days fall in a week that already holds some
+     data (the still-forming current week: we fetched through Tuesday, the query
+     asks through Thursday). Nothing is truly absent, so the resolver serves what
+     it has and does **not** fetch.
+   - **MISS** — some asked-for day falls in a week with no data at all (a fresh
+     week past the latest bar, or an interior hole). The resolver fetches.
+
+   The re-fetch cadence is therefore *structural*: every time the calendar rolls
+   into a new empty week the query MISSes once (re-fetch), and the rest of that
+   week it PARTIALs (served from cache). The week boundary replaces what used to
+   be a 7-day clock grace — no timestamps live in the cache.
+
+   **Leading edge (⚠️ provider-dependent):** days *before the earliest day we
+   hold* are forgiven — treated as covered, never a MISS — because history does
+   not grow backwards, so a ticker younger than the query window stops re-fetching
+   once stored. This is naive: if a provider simply doesn't reach far enough back
+   (it has 2020+, the query wants 2019) we forgive a window that is genuinely a
+   fetch-miss and answer short. The real fix is a per-ticker **inception
+   ("birthday") sentinel** so we can tell "before it existed" (forgive) from
+   "before this provider goes" (fetch). Not possible today; the hierarchy here is
+   the groundwork for it.
+
+2. **Refetch-the-whole-window on a miss.** On a cache MISS the resolver does
+   **not** compute the missing sub-ranges and fetch only those; it refetches the
+   entire requested window and stores it. Because the provider returns the whole
+   history regardless, asking for one missing month costs the same as asking for
+   everything, and a single store fills every gap. **The day a provider honours
+   the window (fetches only what is asked), this becomes wasteful and must be
+   replaced with gap-aware fetching** — the cache already reports the exact
+   missing sub-ranges (`RangeCacheResponse.missing`) for that future.
 
 ## Universe query
 

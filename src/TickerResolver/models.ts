@@ -202,6 +202,185 @@ export function priceRangeKey(
 	return key as RangedTickerMetricKey;
 }
 
+// ---- Coverage buckets: which calendar periods have been fully fetched ----
+//
+// A coverage bucket is a calendar period the cache has fetched *in full* — a
+// year (`2026`), a month (`2026-05`), or a single day (`2026-05-07`). Its level
+// is implied by its shape, the same addressable-key spirit as the range keys
+// above. "Fully fetched" is a statement about the window we asked for, not about
+// every day having a bar: a completed month still has no rows for its weekends
+// and holidays, and that is correct — those days never traded.
+//
+// Buckets are how the cache answers "do I already have this window?" without
+// re-validating every day: a span fetched once is recorded as the minimal set
+// of year/month/day buckets tiling it, and a later read is a hit when every day
+// it asks for falls inside some bucket.
+
+function isoToMillis(iso: string): number {
+	const [y, m, d] = iso.split("-").map(Number);
+	return Date.UTC(y, m - 1, d);
+}
+
+function pad2(n: number): string {
+	return String(n).padStart(2, "0");
+}
+
+// Tile an inclusive ISO-date interval into the MINIMAL set of calendar buckets:
+// a run that starts on Jan 1 and reaches past Dec 31 rolls up to a `YYYY` year
+// bucket, a run starting on the 1st that reaches past the month end rolls up to
+// a `YYYY-MM` month bucket, and anything left (the partial periods at the edges)
+// falls through to `YYYY-MM-DD` day buckets. So a decade-long span is a handful
+// of rows, not thousands. Both ends are inclusive.
+export function calendarBuckets(from: string, to: string): string[] {
+	const buckets: string[] = [];
+	let cur = isoToMillis(from);
+	const end = isoToMillis(to);
+	while (cur <= end) {
+		const d = new Date(cur);
+		const y = d.getUTCFullYear();
+		const mo = d.getUTCMonth(); // 0-based
+		const day = d.getUTCDate();
+		const yearEnd = Date.UTC(y, 11, 31);
+		const monthEnd = Date.UTC(y, mo + 1, 0);
+		if (mo === 0 && day === 1 && yearEnd <= end) {
+			buckets.push(String(y));
+			cur = Date.UTC(y + 1, 0, 1);
+		} else if (day === 1 && monthEnd <= end) {
+			buckets.push(`${y}-${pad2(mo + 1)}`);
+			cur = Date.UTC(y, mo + 1, 1);
+		} else {
+			buckets.push(`${y}-${pad2(mo + 1)}-${pad2(day)}`);
+			cur += MS_PER_DAY;
+		}
+	}
+	return buckets;
+}
+
+// Inverse of the bucket shape: the inclusive ISO date span a bucket stands for.
+// A year spans Jan 1..Dec 31, a month the 1st..its last day, a day itself.
+export function bucketSpan(bucket: string): { start: string; end: string } {
+	const parts = bucket.split("-");
+	if (parts.length === 1) {
+		return { start: `${bucket}-01-01`, end: `${bucket}-12-31` };
+	}
+	if (parts.length === 2) {
+		const y = Number(parts[0]);
+		const mo = Number(parts[1]); // 1-based; Date.UTC(y, mo, 0) = its last day
+		return { start: `${bucket}-01`, end: isoDateFromMillis(Date.UTC(y, mo, 0)) };
+	}
+	return { start: bucket, end: bucket };
+}
+
+// The Monday (ISO week start) of the week a day falls in, in millis.
+function isoWeekStartMillis(dayMs: number): number {
+	const dow = (new Date(dayMs).getUTCDay() + 6) % 7; // 0 = Monday
+	return dayMs - dow * MS_PER_DAY;
+}
+
+// What `[from, to]` is still missing against `coveredBuckets`, split into the two
+// kinds the resolver treats differently. NO CLOCK: "now" only ever enters as the
+// query's `to` bound, so this is pure, deterministic geometry.
+//
+//   missing — day-runs whose ISO week holds NO data: a genuine hole (an interior
+//             gap, or a fresh week past the latest data). The resolver must fetch
+//             these.
+//   partial — day-runs whose ISO week DOES hold some data but not these exact
+//             days: the still-forming current week (we fetched through Tue, the
+//             query asks through Thu). Nothing is truly absent — those days just
+//             don't exist yet — so the resolver serves what it has without
+//             fetching.
+//
+// Mapping to a status (the cache's job): any `missing` → MISS; else any `partial`
+// → PARTIAL; else HIT.
+//
+// Leading edge: days before the earliest day we hold are FORGIVEN (neither
+// missing nor partial). History doesn't grow backwards, so once a series is
+// stored, a window reaching further back is answered from what we have rather
+// than re-fetched forever.
+//
+// ⚠️ That forgiveness is provider-dependent and deliberately naive: if a provider
+// simply doesn't reach back far enough (it has 2020+, the query wants 2019), we
+// forgive a window that is genuinely a fetch-miss and silently answer short. The
+// real fix is a per-ticker inception ("birthday") sentinel so we can tell "before
+// it existed" (forgive) from "before this provider goes" (fetch). Not possible
+// today; see readme "Range fetching". Adjacent same-kind runs merge; all bounds
+// inclusive.
+export function classifyCoverage(
+	from: string,
+	to: string,
+	coveredBuckets: string[],
+): { partial: { start: string; end: string }[]; missing: { start: string; end: string }[] } {
+	const merged: { start: number; end: number }[] = [];
+	for (const iv of coveredBuckets
+		.map(bucketSpan)
+		.map((s) => ({ start: isoToMillis(s.start), end: isoToMillis(s.end) }))
+		.sort((a, b) => a.start - b.start)) {
+		const last = merged[merged.length - 1];
+		if (last && iv.start <= last.end + MS_PER_DAY) {
+			last.end = Math.max(last.end, iv.end);
+		} else {
+			merged.push({ ...iv });
+		}
+	}
+
+	const fromMs = isoToMillis(from);
+	const toMs = isoToMillis(to);
+
+	// Nothing stored: the whole window is a hard miss.
+	if (merged.length === 0) {
+		return { partial: [], missing: [{ start: from, end: to }] };
+	}
+	const minDay = merged[0].start;
+
+	// The uncovered day-runs of [from, to].
+	const gaps: { start: number; end: number }[] = [];
+	let cursor = fromMs;
+	for (const iv of merged) {
+		if (iv.end < cursor) continue;
+		if (iv.start > toMs) break;
+		if (iv.start > cursor) {
+			gaps.push({ start: cursor, end: Math.min(iv.start - MS_PER_DAY, toMs) });
+		}
+		cursor = Math.max(cursor, iv.end + MS_PER_DAY);
+		if (cursor > toMs) break;
+	}
+	if (cursor <= toMs) gaps.push({ start: cursor, end: toMs });
+
+	const overlapsCovered = (ws: number, we: number) =>
+		merged.some((iv) => iv.start <= we && iv.end >= ws);
+
+	// Classify each uncovered day by its ISO week, coalescing adjacent same-kind
+	// runs. Days before `minDay` are dropped (forgiven leading edge).
+	const runs: { start: number; end: number; partial: boolean }[] = [];
+	const push = (s: number, e: number, partial: boolean) => {
+		const last = runs[runs.length - 1];
+		if (last && last.partial === partial && s <= last.end + MS_PER_DAY) {
+			last.end = Math.max(last.end, e);
+		} else {
+			runs.push({ start: s, end: e, partial });
+		}
+	};
+	for (const gap of gaps) {
+		let dayMs = Math.max(gap.start, minDay);
+		while (dayMs <= gap.end) {
+			const ws = isoWeekStartMillis(dayMs);
+			const we = ws + 6 * MS_PER_DAY;
+			const sliceEnd = Math.min(we, gap.end);
+			push(dayMs, sliceEnd, overlapsCovered(ws, we));
+			dayMs = sliceEnd + MS_PER_DAY;
+		}
+	}
+
+	const toIso = (r: { start: number; end: number }) => ({
+		start: isoDateFromMillis(r.start),
+		end: isoDateFromMillis(r.end),
+	});
+	return {
+		partial: runs.filter((r) => r.partial).map(toIso),
+		missing: runs.filter((r) => !r.partial).map(toIso),
+	};
+}
+
 // One bar in a price series — the normalized value both providers write under a
 // `price` range key. `close` is the raw close; `adjClose` is present only when
 // the source supplies an adjusted close.

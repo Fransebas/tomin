@@ -4,6 +4,9 @@ import {
 	fundamentalsKey,
 	TICKERS_QUERY,
 	PointTickerMetricKey,
+	calendarBuckets,
+	bucketSpan,
+	classifyCoverage,
 } from "./models.js";
 import { resolveKeyDefaults } from "./TickerResolver.js";
 
@@ -90,5 +93,134 @@ describe("resolveKeyDefaults", () => {
 	it("passes a tickers query through untouched", () => {
 		expect(resolveKeyDefaults(TICKERS_QUERY, today)).toBe(TICKERS_QUERY);
 		expect(resolveKeyDefaults("tickers.etf", today)).toBe("tickers.etf");
+	});
+});
+
+describe("calendarBuckets", () => {
+	it("rolls a whole year up to a year bucket", () => {
+		expect(calendarBuckets("2025-01-01", "2025-12-31")).toEqual(["2025"]);
+	});
+
+	it("rolls a whole month up to a month bucket", () => {
+		expect(calendarBuckets("2026-05-01", "2026-05-31")).toEqual(["2026-05"]);
+	});
+
+	it("leaves a partial period as day buckets", () => {
+		expect(calendarBuckets("2026-05-07", "2026-05-10")).toEqual([
+			"2026-05-07",
+			"2026-05-08",
+			"2026-05-09",
+			"2026-05-10",
+		]);
+	});
+
+	it("tiles a multi-year span into minimal mixed buckets", () => {
+		const buckets = calendarBuckets("2024-03-15", "2026-11-18");
+		// Whole interior year rolls up; the partial edges and partial-year months
+		// fall to month/day buckets. Never the coarser bucket the span doesn't fill.
+		expect(buckets).toContain("2025"); // whole interior year
+		expect(buckets).toContain("2024-04"); // first whole month after the edge
+		expect(buckets).toContain("2024-12");
+		expect(buckets).toContain("2026-10"); // last whole month before the edge
+		expect(buckets).toContain("2024-03-15"); // leading partial day
+		expect(buckets).toContain("2026-11-18"); // trailing partial day
+		expect(buckets).not.toContain("2026"); // the year is NOT fully covered
+		expect(buckets).not.toContain("2026-11"); // nor is November
+		expect(buckets).not.toContain("2024-03"); // nor the leading March
+	});
+
+	it("does not merge across a year boundary it does not fully fill", () => {
+		expect(calendarBuckets("2024-12-31", "2025-01-01")).toEqual([
+			"2024-12-31",
+			"2025-01-01",
+		]);
+	});
+});
+
+describe("bucketSpan", () => {
+	it("expands a year to Jan 1..Dec 31", () => {
+		expect(bucketSpan("2026")).toEqual({ start: "2026-01-01", end: "2026-12-31" });
+	});
+
+	it("expands a month to the 1st..its last day, leap-aware", () => {
+		expect(bucketSpan("2026-05")).toEqual({ start: "2026-05-01", end: "2026-05-31" });
+		expect(bucketSpan("2026-02")).toEqual({ start: "2026-02-01", end: "2026-02-28" });
+		expect(bucketSpan("2024-02")).toEqual({ start: "2024-02-01", end: "2024-02-29" });
+	});
+
+	it("expands a day to itself", () => {
+		expect(bucketSpan("2026-05-07")).toEqual({ start: "2026-05-07", end: "2026-05-07" });
+	});
+});
+
+describe("classifyCoverage", () => {
+	it("is a clean HIT for a window inside a completed month", () => {
+		expect(classifyCoverage("2026-05-07", "2026-05-12", ["2026-05"])).toEqual({
+			partial: [],
+			missing: [],
+		});
+	});
+
+	it("is a clean HIT for a span against its own tiling", () => {
+		const buckets = calendarBuckets("2024-03-15", "2026-11-18");
+		expect(classifyCoverage("2024-03-15", "2026-11-18", buckets)).toEqual({
+			partial: [],
+			missing: [],
+		});
+	});
+
+	it("treats the whole window as missing when nothing is covered", () => {
+		expect(classifyCoverage("2026-05-07", "2026-05-12", [])).toEqual({
+			partial: [],
+			missing: [{ start: "2026-05-07", end: "2026-05-12" }],
+		});
+	});
+
+	// 2026-05-05..08 is Tue..Fri of one ISO week; 2026-05-11..12 is Mon..Tue of the
+	// next. Data runs through Wed 2026-05-06.
+	const throughWed = calendarBuckets("2026-05-04", "2026-05-06"); // Mon..Wed
+
+	it("is a HIT when the query only asks through the last fetched day (the Tuesday fix)", () => {
+		// Asking exactly up to the data's end: nothing is missing, not even a
+		// partial — the rest of the week simply isn't being asked for.
+		expect(classifyCoverage("2026-05-04", "2026-05-06", throughWed)).toEqual({
+			partial: [],
+			missing: [],
+		});
+	});
+
+	it("is PARTIAL when the query reaches later days of the data's own week", () => {
+		// Thu/Fri fall in the SAME week as the data (which has Mon..Wed) → partial,
+		// not missing: those days just don't exist yet.
+		expect(classifyCoverage("2026-05-04", "2026-05-08", throughWed)).toEqual({
+			partial: [{ start: "2026-05-07", end: "2026-05-08" }],
+			missing: [],
+		});
+	});
+
+	it("is a MISS once the query crosses into a wholly empty week", () => {
+		// Thu/Fri (data's week) → partial; Mon/Tue of next week (no data) → missing.
+		expect(classifyCoverage("2026-05-04", "2026-05-12", throughWed)).toEqual({
+			partial: [{ start: "2026-05-07", end: "2026-05-10" }],
+			missing: [{ start: "2026-05-11", end: "2026-05-12" }],
+		});
+	});
+
+	it("forgives the leading edge before the earliest data (young ticker)", () => {
+		// Data starts 2020; a query reaching back to 2016 is not a miss — history
+		// doesn't grow backwards (see the provider caveat in classifyCoverage).
+		const buckets = calendarBuckets("2020-03-16", "2020-03-31");
+		expect(classifyCoverage("2016-01-01", "2020-03-31", buckets)).toEqual({
+			partial: [],
+			missing: [],
+		});
+	});
+
+	it("reports an interior empty week as missing even between covered data", () => {
+		// Two disjoint fetches (January and March) leave February un-fetched.
+		const buckets = [...calendarBuckets("2022-01-01", "2022-01-31"),
+			...calendarBuckets("2022-03-01", "2022-03-31")];
+		const { missing } = classifyCoverage("2022-02-09", "2022-02-15", buckets);
+		expect(missing).toEqual([{ start: "2022-02-09", end: "2022-02-15" }]);
 	});
 });

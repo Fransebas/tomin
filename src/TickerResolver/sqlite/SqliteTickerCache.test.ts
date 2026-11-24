@@ -163,13 +163,15 @@ describe("SqliteTickerCache (point metrics)", () => {
 		expect(got.map((b) => b.close)).toEqual([2, 3, 4]);
 	});
 
-	it("misses when the requested window has no bars", async () => {
+	it("misses a window entirely in empty weeks past the stored data", async () => {
 		opened = await openNodePointCache();
 		await opened.cache.put([{
 			key: priceRangeKey("VOO", "price", undefined, undefined, Granularity.Daily),
 			value: [{ date: "2022-07-08", close: 1 }] as PriceBar[],
 		}]);
 
+		// The window sits months after the one stored bar, in weeks that hold no
+		// data at all → MISS (a real hole to fetch), not the forgiven leading edge.
 		const res = await opened.cache.get(
 			priceRangeKey("VOO", "price", "2023-01-01", "2023-01-31", Granularity.Daily),
 		);
@@ -377,5 +379,120 @@ describe("SqliteTickerCache (point metrics)", () => {
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
+	});
+});
+
+describe("SqliteTickerCache (range coverage)", () => {
+	let opened: CacheHandle | undefined;
+
+	afterEach(() => {
+		opened?.close();
+		opened = undefined;
+	});
+
+	const daily = (from?: string, to?: string) =>
+		priceRangeKey("VOO", "price", from, to, Granularity.Daily);
+
+	// A July-2022 series whose min/max span the whole month, with holes in the
+	// middle (a weekend, a holiday) — so the month is a COMPLETE coverage bucket
+	// even though some days have no bar.
+	const julyWithGaps: PriceBar[] = [
+		{ date: "2022-07-01", close: 1 },
+		{ date: "2022-07-05", close: 2 }, // 2nd..4th absent (weekend + holiday)
+		{ date: "2022-07-20", close: 3 },
+		{ date: "2022-07-31", close: 4 },
+	];
+
+	it("hits a sub-window inside a completed month even across a no-bar day", async () => {
+		opened = await openNodePointCache();
+		await opened.cache.put([{ key: daily(), value: julyWithGaps }]);
+
+		// 2022-07-02..04 have no bar, yet the month is covered → HIT, no gaps.
+		const res = await opened.cache.get(daily("2022-07-02", "2022-07-10"));
+		expect(res.status).toBe(CacheResponseStatus.HIT);
+		expect(res.missing).toEqual([]);
+	});
+
+	// A series ending mid-week: bars Mon..Wed 2026-05-04..06 (ISO week Mon 05-04 –
+	// Sun 05-10). No clock needed — the week boundary does the work.
+	const throughWed: PriceBar[] = [
+		{ date: "2026-05-04", close: 1 },
+		{ date: "2026-05-06", close: 3 },
+	];
+
+	it("is a HIT when the query only asks through the last fetched day", async () => {
+		opened = await openNodePointCache();
+		await opened.cache.put([{ key: daily(), value: throughWed }]);
+
+		// Asking exactly up to the data's end is a clean hit — Thu/Fri aren't asked
+		// for, so nothing is missing (the Tuesday-fetch fix).
+		const res = await opened.cache.get(daily("2026-05-04", "2026-05-06"));
+		expect(res.status).toBe(CacheResponseStatus.HIT);
+		expect(res.missing).toEqual([]);
+	});
+
+	it("is PARTIAL when the query reaches later days of the data's own week", async () => {
+		opened = await openNodePointCache();
+		await opened.cache.put([{ key: daily(), value: throughWed }]);
+
+		// Thu/Fri are in the same ISO week as the data → PARTIAL, not MISS; the
+		// cache reports nothing to fetch and hands back the bars it has.
+		const res = await opened.cache.get(daily("2026-05-04", "2026-05-08"));
+		expect(res.status).toBe(CacheResponseStatus.PARTIAL);
+		expect(res.missing).toEqual([]);
+		expect((res.entries[0]?.value as PriceBar[])?.map((b) => b.close)).toEqual([1, 3]);
+	});
+
+	it("is a MISS once the query crosses into a wholly empty week", async () => {
+		opened = await openNodePointCache();
+		await opened.cache.put([{ key: daily(), value: throughWed }]);
+
+		// Mon/Tue 05-11..12 are a fresh week with no data → MISS, and that empty
+		// week is the only thing reported missing (the partial tail is not).
+		const res = await opened.cache.get(daily("2026-05-04", "2026-05-12"));
+		expect(res.status).toBe(CacheResponseStatus.MISS);
+		expect(res.missing).toEqual([daily("2026-05-11", "2026-05-12")]);
+	});
+
+	it("forgives the leading edge before the earliest data (young ticker)", async () => {
+		opened = await openNodePointCache();
+		await opened.cache.put([{ key: daily(), value: [
+			{ date: "2020-03-16", close: 1 }, { date: "2020-03-31", close: 2 },
+		] as PriceBar[] }]);
+
+		// A window reaching years before the first bar is not a miss — there is no
+		// older history to fetch.
+		const res = await opened.cache.get(daily("2016-01-01", "2020-03-31"));
+		expect(res.status).toBe(CacheResponseStatus.HIT);
+		expect(res.missing).toEqual([]);
+	});
+
+	it("reports an interior empty week between two disjoint fetches as a MISS", async () => {
+		// January and March fetched separately leave February un-fetched. An
+		// interior empty week is a real hole, unlike the forgiven leading edge.
+		opened = await openNodePointCache();
+		await opened.cache.put([{ key: daily(), value: [
+			{ date: "2022-01-01", close: 1 }, { date: "2022-01-31", close: 2 },
+		] as PriceBar[] }]);
+		await opened.cache.put([{ key: daily(), value: [
+			{ date: "2022-03-01", close: 3 }, { date: "2022-03-31", close: 4 },
+		] as PriceBar[] }]);
+
+		const res = await opened.cache.get(daily("2022-02-09", "2022-02-15"));
+		expect(res.status).toBe(CacheResponseStatus.MISS);
+		expect(res.missing).toEqual([daily("2022-02-09", "2022-02-15")]);
+	});
+
+	it("drops coverage on delete, so a later windowed read re-misses", async () => {
+		opened = await openNodePointCache();
+		await opened.cache.put([{ key: daily(), value: julyWithGaps }]);
+		// Covered before the delete.
+		expect((await opened.cache.get(daily("2022-07-05", "2022-07-10"))).status)
+			.toBe(CacheResponseStatus.HIT);
+
+		await opened.cache.delete(daily());
+
+		const res = await opened.cache.get(daily("2022-07-05", "2022-07-10"));
+		expect(res.status).toBe(CacheResponseStatus.MISS);
 	});
 });
