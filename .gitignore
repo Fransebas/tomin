@@ -30,14 +30,29 @@ Thumbs.db
 # IDE
 .vscode/
 .idea/
+.antlr/
 *.swp
 *.swo
 
 # TypeScript
 *.tsbuildinfo
 
-# SQLite cache (not version-controlled; transfer manually or rebuild via `npm run cli -- seed`)
-cache.sqlite
-cache.sqlite-journal
-cache.sqlite-wal
-cache.sqlite-shm
+# SQLite databases — not version-controlled. The cache rebuilds via
+# `npm run cli -- seed`; the local price DB rebuilds via buildLocalPriceDb
+# (prices.sqlite is ~1.9 GB — never commit it).
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite.bak
+
+# CLI output dumps (regenerate via `npm run cli`)
+tickers_cache.txt
+ticker.txt
+reddit.alpha
+
+# Raw Stooq price dump — source for prices.sqlite, rebuilt via buildLocalPriceDb (~508 MB)
+src/TickerResolver/providers/local/daily/
+
+# npm pack output
+*.tgz
