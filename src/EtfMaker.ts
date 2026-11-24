@@ -16,6 +16,10 @@ import type { BacktestResult, CurvePoint } from "./backtest/types.js";
 import { Portfolio } from "./builtins/Portfolio.js";
 import { Position } from "./builtins/Position.js";
 import Interpreter from "./Interpreter.js";
+import {
+	type CanonicalHash,
+	canonicalHash as canonicalHashOf,
+} from "./canonicalHash/index.js";
 import { Percentage } from "./models/Percentage.js";
 import type { Value } from "./models/Value.js";
 import { type CompileResult, compile, parse } from "./parse.js";
@@ -125,6 +129,21 @@ export class EtfMaker {
 		// statements with NEWLINE, so a missing final one would trip error recovery
 		// and report a spurious error.
 		return compile(script.endsWith("\n") ? script : script + "\n");
+	}
+
+	/**
+	 * A stable content hash of a script: the same script always returns the same
+	 * digest, but comments, whitespace and blank lines are stripped first (it hashes
+	 * the canonical token form), so cosmetic edits don't change it — a meaningful
+	 * one (a different ticker or weight) does. Purely lexical: no resolver, no
+	 * network, and a syntax error never throws (it hashes whatever tokens lexed).
+	 * Returns the SHA-256 hex `hash` and the `tokens` it was taken over (so a
+	 * caller can show exactly what the digest reflects). See src/canonicalHash.
+	 * Async because it hashes via Web Crypto, the one SHA-256 available in both Node
+	 * and the browser (where this facade also ships).
+	 */
+	canonicalHash(script: string): Promise<CanonicalHash> {
+		return canonicalHashOf(script);
 	}
 
 	/**
