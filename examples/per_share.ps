@@ -1,0 +1,10 @@
+// Per-share income-statement metrics. Any ticker exposes `.per_share`, a view
+// that divides an income-statement line item by the weighted average share
+// count (the same denominator `eps` uses). So `.per_share.revenue` is revenue
+// per share, `.per_share.net_income` is net income per share, and so on.
+//
+// Runs offline against the seeded test universe — run `npm run cli -- seed`
+// once first. TEST_STOCK_C has revenue 3000 and 100 weighted average shares,
+// so revenue per share is 30. (net_income per share would equal the reported
+// eps, 3.)
+print(AAPL.per_share.revenue)

@@ -5,15 +5,14 @@ import { GlobalObjects } from "./BuiltinsRegistry";
 
 // A type with its own toString (Percentage prints "30%") wins; other objects go
 // through inspectValue so their fields show instead of "[object Object]".
-export function stringify(env: Enviroment, value: Value = env.get(GlobalObjects.PORTFOLIO)) : Value {
+export function stringify(env: Enviroment, value: Value = env.get(GlobalObjects.PORTFOLIO)): string {
 	if (typeof value !== "object" || value === null) return String(value);
 	// An array inherits a toString, but it's the useless one: it comma-joins its
 	// elements through String(), so a list of objects (VOO.holdings) prints as
 	// "[object Object],[object Object],...". Format it ourselves instead.
 	if (Array.isArray(value)) return inspectValue(value);
 	if (value.toString !== Object.prototype.toString) return value.toString();
-	console.log(inspectValue(value));
-	return null;
+	return inspectValue(value);
 }
 
 // A portable pretty-printer for the plain array/object fallback — the values
@@ -45,7 +44,10 @@ function inspectValue(value: unknown, seen: WeakSet<object> = new WeakSet()): st
 
 export const print = new BuiltinCallable(
 	"print",
-	stringify,
+	(env: Enviroment, value?: Value) => {
+		console.log(stringify(env, value));
+		return null;
+	},
 	[],
 	{ min: 0, max: 1 }, // the value argument is optional; bare print shows the portfolio
 );
