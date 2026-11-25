@@ -3,6 +3,7 @@ import { ObjectInstance } from "../models/ObjectInstance";
 import { Value } from "../models/Value";
 import { ETF } from "../TickerResolver/metrics";
 import { TickerListing, TickerType } from "../TickerResolver/TickerDataProvider";
+import { PerShareView } from "./PerShareView";
 import { Position } from "./Position";
 import { ResolverGateway } from "./ResolverGateway";
 
@@ -23,6 +24,10 @@ export class StockTickerObj extends ObjectInstance {
 		this.setProperty("name", ticker.name);
 		this.setProperty("exchange", ticker.exchange);
 		this.setProperty("type", ticker.type);
+		// The per-share view of this stock's income statement, reached as
+		// `<ticker>.per_share`. A plain property, so `get` needs no special case;
+		// it derives lazily, only fetching when a metric is read off it.
+		this.setProperty("per_share", new PerShareView(this));
 	}
 
 	setProperty(name: string, value: any): void {

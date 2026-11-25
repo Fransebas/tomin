@@ -173,6 +173,31 @@ export function isMetric(value: string): value is Metric {
 		|| METRICS.hasOwnProperty(value);
 }
 
+// Income-statement metrics where a per-share value is NOT meaningful: margins
+// are already ratios, eps/eps_diluted are already per-share, and the share
+// counts are the denominator itself.
+const PER_SHARE_EXCLUDED = new Set<string>([
+	"gross_margin",
+	"ebitda_margin",
+	"operating_margin",
+	"pretax_margin",
+	"net_margin",
+	"eps",
+	"eps_diluted",
+	"weighted_average_shs_out",
+	"weighted_average_shs_out_dil",
+]);
+
+// True for an income-statement line item that has a meaningful per-share form.
+// Derived from METRICS.income_statement so a newly added dollar-flow line item
+// is eligible automatically; only a new ratio needs a PER_SHARE_EXCLUDED entry.
+export function isPerShareMetric(value: string): boolean {
+	return (
+		METRICS.income_statement.hasOwnProperty(value)
+		&& !PER_SHARE_EXCLUDED.has(value)
+	);
+}
+
 // True for anything the metric slot of a point key accepts: a concrete metric in
 // any group (statement or ETF), or a group name standing in as a wildcard
 // (`income_statement`, `etf`). Deliberately not a type guard — the union it would

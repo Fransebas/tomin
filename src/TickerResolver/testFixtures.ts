@@ -53,6 +53,10 @@ function stockMetrics(i: number): Record<string, number> {
 		[METRICS.income_statement.gross_profit]: base * 600,
 		[METRICS.income_statement.net_income]: base * 100,
 		[METRICS.income_statement.eps]: base,
+		// Constant 100 so the real-world EPS identity holds: net_income (base*100)
+		// per share == eps (base). Lets per-share reads be asserted predictably
+		// (revenue base*1000 per share == base*10).
+		[METRICS.income_statement.weighted_average_shs_out]: 100,
 		[METRICS.balance_sheet.total_assets]: base * 5_000,
 		[METRICS.balance_sheet.shares_outstanding]: base * 100,
 	};
