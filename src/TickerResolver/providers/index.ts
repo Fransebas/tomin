@@ -4,12 +4,14 @@ import { AlphaVantageTickerDataProvider } from "./AlphaVantageTickerDataProvider
 import { LocalPriceTickerDataProvider } from "./local/LocalPriceTickerDataProvider";
 import { CombinedPriceTickerDataProvider } from "./CombinedPriceTickerDataProvider";
 import { AlpacaTickerDataProvider } from "./AlpacaTickerDataProvider";
+import { TwelveDataTickerDataProvider } from "./TwelveDataTickerDataProvider";
 
 export { FmpTickerDataProvider } from "./FmpTickerDataProvider";
 export { AlphaVantageTickerDataProvider } from "./AlphaVantageTickerDataProvider";
 export { LocalPriceTickerDataProvider } from "./local/LocalPriceTickerDataProvider";
 export { CombinedPriceTickerDataProvider } from "./CombinedPriceTickerDataProvider";
 export { AlpacaTickerDataProvider } from "./AlpacaTickerDataProvider";
+export { TwelveDataTickerDataProvider } from "./TwelveDataTickerDataProvider";
 
 // ---- Provider factory ----
 //
@@ -37,6 +39,11 @@ export const PROVIDERS: Record<string, ProviderSpec> = {
 		envKey: "ALPHAVANTAGE_API_KEY",
 		make: (apiKey, verbose) =>
 			new AlphaVantageTickerDataProvider({ apiKey, verbose }),
+	},
+	twelvedata: {
+		envKey: "TWELVEDATA_API_KEY",
+		make: (apiKey, verbose) =>
+			new TwelveDataTickerDataProvider({ apiKey, verbose }),
 	},
 	local: {
 		// No API key: served entirely from the local prices.sqlite DB.

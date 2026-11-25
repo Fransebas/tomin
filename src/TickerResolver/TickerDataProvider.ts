@@ -55,6 +55,8 @@ export enum ProviderSource {
 	Local = "local",
 	// Alpaca's Market Data API (data.alpaca.markets): daily price bars only.
 	Alpaca = "alpaca",
+	// Twelve Data (twelvedata.com): prices, fundamentals, and ETF composition.
+	TwelveData = "twelvedata",
 }
 
 // Share-class tickers are spelled differently per feed (BRK.B on some, BRK-B on

@@ -1068,7 +1068,7 @@ program.name("tomin").description("tomin dev CLI").showHelpAfterError();
 // drift between commands; only wording (and the cache-tier source default)
 // varies per command, and that comes in as an argument.
 const sourceOption = (
-	description = "Data provider to use: fmp | alphavantage | local | combined:<recent> (e.g. combined:alphavantage stitches the local history DB onto a fresh network tail)",
+	description = "Data provider to use: fmp | alphavantage | twelvedata | local | combined:<recent> (e.g. combined:alphavantage stitches the local history DB onto a fresh network tail)",
 	defaultSource = "combined:alphavantage",
 ) => new Option("--source <name>", description).default(defaultSource);
 
@@ -1247,6 +1247,7 @@ program
 Environment (set the one matching --source):
   FMP_API_KEY           API key for financialmodelingprep.com (--source fmp)
   ALPHAVANTAGE_API_KEY  API key for alphavantage.co       (--source alphavantage)
+  TWELVEDATA_API_KEY    API key for twelvedata.com        (--source twelvedata)
 
 Examples:
   npm run cli -- fetch VOO.revenue AAPL.net_income
