@@ -1,9 +1,6 @@
 # Dependencies
 node_modules/
 
-# Generated files (ANTLR output)
-src/generated/
-
 # Build output
 dist/
 build/
