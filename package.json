@@ -1,6 +1,12 @@
 {
   "name": "tomin",
   "version": "1.0.0",
+  "description": "PortfolioScript: a DSL for describing ETF/portfolio allocation strategies, with an ANTLR4 grammar and a TypeScript interpreter.",
+  "license": "SEE LICENSE IN LICENSE",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Fransebas/tomin.git"
+  },
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
