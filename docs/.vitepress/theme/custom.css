@@ -1,0 +1,192 @@
+/* ------------------------------------------------------------------
+   Brand tokens, carried over from the product UI (../web/src/index.css):
+   pastel sky blue + pastel butter yellow on a cool paper background,
+   with a deep navy ink for text/borders. Hard corners everywhere — the
+   app's own comment calls this out explicitly, so it's load-bearing to
+   the brand, not incidental.
+
+   `appearance: false` in config.ts keeps the site light-only to match —
+   the app itself has no dark mode, so there's nothing to port for one.
+------------------------------------------------------------------- */
+
+:root {
+  --tomin-paper: #f6f8fb;
+  --tomin-ink: #1b2540;
+  --tomin-ink-soft: #3a4562;
+  --tomin-muted: #5a6785;
+  --tomin-line: #c9d3e3;
+
+  --tomin-sky: #bfd7f2;
+  --tomin-sky-soft: #e3eefa;
+  --tomin-sky-deep: #4f74ad;
+
+  --tomin-butter: #f8e79a;
+  --tomin-butter-soft: #fcf5d2;
+  --tomin-butter-deep: #a88a12;
+
+  --tomin-up: #2e7a57;
+  --tomin-down: #b4473d;
+
+  --vp-font-family-base: "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
+  --vp-font-family-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+/* ---- Palette: brand ---- */
+:root {
+  --vp-c-brand-1: var(--tomin-sky-deep);
+  --vp-c-brand-2: var(--tomin-ink-soft);
+  --vp-c-brand-3: var(--tomin-ink);
+  --vp-c-brand-soft: rgba(191, 215, 242, 0.35); /* tomin-sky, translucent */
+
+  --vp-c-tip-1: var(--vp-c-brand-1);
+  --vp-c-tip-2: var(--vp-c-brand-2);
+  --vp-c-tip-3: var(--vp-c-brand-3);
+  --vp-c-tip-soft: var(--vp-c-brand-soft);
+
+  --vp-c-warning-1: var(--tomin-butter-deep);
+  --vp-c-warning-2: var(--tomin-butter-deep);
+  --vp-c-warning-3: var(--tomin-butter-deep);
+  --vp-c-warning-soft: rgba(248, 231, 154, 0.4); /* tomin-butter, translucent */
+
+  --vp-c-danger-1: var(--tomin-down);
+  --vp-c-danger-2: var(--tomin-down);
+  --vp-c-danger-3: var(--tomin-down);
+  --vp-c-danger-soft: rgba(180, 71, 61, 0.14);
+  --vp-c-caution-1: var(--vp-c-danger-1);
+  --vp-c-caution-2: var(--vp-c-danger-2);
+  --vp-c-caution-3: var(--vp-c-danger-3);
+  --vp-c-caution-soft: var(--vp-c-danger-soft);
+
+  --vp-c-success-1: var(--tomin-up);
+  --vp-c-success-2: var(--tomin-up);
+  --vp-c-success-3: var(--tomin-up);
+  --vp-c-success-soft: rgba(46, 122, 87, 0.14);
+}
+
+/* ---- Backgrounds ---- */
+:root {
+  --vp-c-bg: var(--tomin-paper);
+  --vp-c-bg-alt: var(--tomin-sky-soft);
+  --vp-c-bg-elv: #ffffff;
+  --vp-c-bg-soft: var(--tomin-sky-soft);
+}
+
+/* ---- Borders ---- */
+:root {
+  --vp-c-border: var(--tomin-line);
+  --vp-c-divider: var(--tomin-line);
+  --vp-c-gutter: var(--tomin-line);
+}
+
+/* ---- Text ---- */
+:root {
+  --vp-c-text-1: var(--tomin-ink);
+  --vp-c-text-2: var(--tomin-muted);
+  --vp-c-text-3: color-mix(in srgb, var(--tomin-muted) 55%, var(--tomin-line));
+}
+
+/* ---- Buttons: mirror .btn-primary / .btn-accent from the app ---- */
+:root {
+  --vp-button-brand-border: var(--tomin-ink);
+  --vp-button-brand-text: var(--tomin-butter);
+  --vp-button-brand-bg: var(--tomin-ink);
+  --vp-button-brand-hover-border: var(--tomin-ink);
+  --vp-button-brand-hover-text: var(--tomin-butter);
+  --vp-button-brand-hover-bg: var(--tomin-ink-soft);
+  --vp-button-brand-active-border: var(--tomin-ink);
+  --vp-button-brand-active-text: var(--tomin-butter);
+  --vp-button-brand-active-bg: var(--tomin-ink);
+
+  --vp-button-alt-border: var(--tomin-ink);
+  --vp-button-alt-text: var(--tomin-ink);
+  --vp-button-alt-bg: var(--tomin-butter);
+  --vp-button-alt-hover-border: var(--tomin-ink);
+  --vp-button-alt-hover-text: var(--tomin-ink);
+  --vp-button-alt-hover-bg: var(--tomin-butter-soft);
+  --vp-button-alt-active-border: var(--tomin-ink);
+  --vp-button-alt-active-text: var(--tomin-ink);
+  --vp-button-alt-active-bg: var(--tomin-butter);
+}
+
+/* ---- Home hero ---- */
+:root {
+  --vp-home-hero-name-color: var(--tomin-sky-deep);
+}
+
+/* ---- Code ---- */
+:root {
+  --vp-code-color: var(--tomin-sky-deep);
+  --vp-code-link-color: var(--tomin-sky-deep);
+  --vp-code-link-hover-color: var(--tomin-ink);
+  --vp-code-bg: var(--tomin-sky-soft);
+  --vp-code-block-bg: #ffffff;
+}
+
+/* ------------------------------------------------------------------
+   Hard corners everywhere — the app's defining shape rule. VitePress's
+   own radii are mostly hardcoded per-component rather than var-driven,
+   so they're zeroed directly on the components that carry one.
+------------------------------------------------------------------- */
+.VPButton,
+.vp-doc .custom-block,
+.vp-code-group .tabs,
+div[class*="language-"],
+.vp-doc table,
+.VPBadge,
+.vp-sponsor,
+.DocSearch-Button,
+.DocSearch-Modal,
+.DocSearch-Hit,
+.DocSearch-Hit > a,
+.copy,
+.copied {
+  border-radius: 0 !important;
+}
+
+/* Buttons and custom blocks (admonitions) get the app's 2px ink border +
+   hard, blurless offset shadow instead of a soft drop shadow. */
+.VPButton {
+  border-width: 2px;
+}
+.VPButton.brand {
+  box-shadow: 4px 4px 0 0 var(--tomin-ink);
+}
+.VPButton.brand:active {
+  transform: translate(4px, 4px);
+  box-shadow: none;
+}
+.VPButton.alt {
+  box-shadow: 4px 4px 0 0 var(--tomin-ink);
+}
+.VPButton.alt:active {
+  transform: translate(4px, 4px);
+  box-shadow: none;
+}
+
+.vp-doc .custom-block {
+  border: 2px solid var(--vp-c-border);
+}
+.vp-doc .custom-block.tip {
+  border-color: var(--tomin-sky-deep);
+}
+.vp-doc .custom-block.warning {
+  border-color: var(--tomin-butter-deep);
+}
+.vp-doc .custom-block.danger {
+  border-color: var(--tomin-down);
+}
+
+/* Headings use the app's display face; body text its sans. */
+h1,
+h2,
+h3,
+.VPHero .name,
+.VPHero .text {
+  font-family: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: -0.02em;
+}
+
+.VPNavBar,
+.VPSidebar {
+  border-color: var(--tomin-line) !important;
+}

@@ -36,7 +36,10 @@
     "build-prices": "tsx src/TickerResolver/providers/local/buildLocalPriceDb.ts",
     "test": "vitest run",
     "test:watch": "vitest",
-    "format": "prettier --write \"{src,TickerResolver}/**/*.ts\""
+    "format": "prettier --write \"{src,TickerResolver}/**/*.ts\"",
+    "docs:dev": "vitepress dev docs",
+    "docs:build": "vitepress build docs",
+    "docs:preview": "vitepress preview docs"
   },
   "dependencies": {
     "antlr4": "^4.13.2",
@@ -67,6 +70,7 @@
     "tsup": "^9.0.0",
     "tsx": "^4.22.4",
     "typescript": "^6.0.3",
+    "vitepress": "^1.6.4",
     "vitest": "^4.1.9"
   }
 }

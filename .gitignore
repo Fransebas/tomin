@@ -53,3 +53,7 @@ src/TickerResolver/providers/local/daily/
 
 # npm pack output
 *.tgz
+
+# VitePress docs site build output/cache (rebuilds via `npm run docs:build`)
+docs/.vitepress/cache/
+docs/.vitepress/dist/
