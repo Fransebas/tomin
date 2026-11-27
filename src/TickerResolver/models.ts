@@ -29,6 +29,11 @@ export enum Granularity {
 export type QuarterPeriod = `${number}Q${1 | 2 | 3 | 4}`;
 export type FiscalYearPeriod = `${number}`;
 export type TtmPeriod = "TTM";
+// A single calendar day, `YYYY-MM-DD` — the period form a point-in-time market
+// metric (`price`) is filed under: `AAPL.price.2026-11-25` is that day's close.
+// A fundamentals metric never uses it (it covers a window, not a day); the shape
+// gate `assertPeriod` admits it for every metric, but only `price` produces it.
+export type DatePeriod = `${number}-${number}-${number}`;
 // The period of a fact that has no history to speak of — today, only the ETF
 // group (`VOO.holdings.LATEST`). An issuer publishes one current basket and no
 // past ones, so LATEST is not a *policy* here (the readme's "policies are not
@@ -40,6 +45,7 @@ export type Period =
 	| QuarterPeriod
 	| FiscalYearPeriod
 	| TtmPeriod
+	| DatePeriod
 	| LatestPeriod;
 // ---- Basic validators (expand these later) ----
 function assertTicker(t: string): void {
@@ -49,10 +55,11 @@ function assertMetric(m: string): void {
 	if (!/^[a-z_]+$/.test(m)) throw new Error(`Bad metric: ${m}`);
 }
 // Runtime gate for the `Period` forms: a quarter (`2026Q3`), a full fiscal year
-// (`2026`), or the literal `TTM`. All three share the same segment slot in a
-// point key. Doubles as a type guard so a validated string narrows to `Period`.
+// (`2026`), a single day (`2026-11-25`, for a spot price), or the literal `TTM`
+// / `LATEST`. They all share the same segment slot in a point key. Doubles as a
+// type guard so a validated string narrows to `Period`.
 function assertPeriod(p: string): asserts p is Period {
-	if (!/^(\d{4}(Q[1-4])?|TTM|LATEST)$/.test(p)) {
+	if (!/^(\d{4}(Q[1-4])?|\d{4}-\d{2}-\d{2}|TTM|LATEST)$/.test(p)) {
 		throw new Error(`Bad period: ${p}`);
 	}
 }
@@ -99,6 +106,15 @@ export function latestSettledQuarter(today: Date = new Date()): QuarterPeriod {
 		}
 	}
 	return `${year}Q${quarter}` as QuarterPeriod;
+}
+
+// Yesterday as a `YYYY-MM-DD` day — the default period for a bare spot-price key.
+// Deliberately NOT today: an in-progress session's price moves intraday and
+// never settles, so a key naming today would change value run-to-run and never
+// cache. Yesterday's close is final, so the same key resolves to the same value
+// and warms the cache. UTC so it doesn't shift with the host timezone.
+export function yesterdayIso(today: Date = new Date()): DatePeriod {
+	return isoDateFromMillis(today.getTime() - MS_PER_DAY) as DatePeriod;
 }
 // ---- Point key: e.g. VOO.revenue.2026Q3  or  VOO.revenue ----
 
@@ -447,6 +463,48 @@ export function scaleBar(bar: PriceBar, factor: number): PriceBar {
 		if (v !== undefined) out[f] = v * factor;
 	}
 	return out;
+}
+
+// A daily price series -> point facts, one per CALENDAR day: `TICKER.price.<day>`
+// -> that day's close. The series only has trading days, but a spot-price read
+// keys an exact day (a bare `AAPL.price` resolves to yesterday), and yesterday
+// may be a weekend or holiday with no bar. So we forward-fill: every day from the
+// first bar through `through` (default today) carries the most recent close on or
+// before it — the standard "price as of day D" convention. This makes every day a
+// clean point hit instead of a hole that re-fetches, and means a holiday like
+// Thanksgiving resolves to the prior session's close rather than undefined.
+//
+// Not a provider method — a shared pure transform every price provider's point
+// path runs its bars through, so the fill lives in one place.
+export function pricePointEntries(
+	ticker: string,
+	metric: string,
+	bars: PriceBar[],
+	through: string = isoDateFromMillis(Date.now()),
+): PointEntry[] {
+	if (bars.length === 0) return [];
+	const sorted = [...bars].sort((a, b) =>
+		a.date < b.date ? -1 : a.date > b.date ? 1 : 0,
+	);
+	const startMs = isoToMillis(sorted[0].date);
+	// Fill at least through the last real bar, and up to `through` so a requested
+	// day after the last session (e.g. yesterday when today/yesterday are closed)
+	// still lands on the last close.
+	const endMs = Math.max(isoToMillis(sorted[sorted.length - 1].date), isoToMillis(through));
+
+	const entries: PointEntry[] = [];
+	let i = 0;
+	let lastClose = sorted[0].close;
+	for (let dayMs = startMs; dayMs <= endMs; dayMs += MS_PER_DAY) {
+		const day = isoDateFromMillis(dayMs);
+		// Dates are unique trading days, so at most one bar matches a given day.
+		if (i < sorted.length && sorted[i].date === day) {
+			lastClose = sorted[i].close;
+			i++;
+		}
+		entries.push({ key: fundamentalsKey(ticker, metric, day), value: lastClose });
+	}
+	return entries;
 }
 
 export type AllTickerMetricKey = PointTickerMetricKey | RangedTickerMetricKey | TickersQuery;

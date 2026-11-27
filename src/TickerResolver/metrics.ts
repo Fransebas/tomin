@@ -129,6 +129,28 @@ export function isEtfMetric(value: string): value is EtfMetric {
 	return ETF.hasOwnProperty(value);
 }
 
+// ---- MARKET: point-in-time facts about a security's traded price ----
+//
+// A separate const for the same reason ETF is: a spot `price` breaks the
+// invariant a statement metric carries — it has no fiscal quarter. A bare key
+// (no period) defaults to yesterday's day (`YYYY-MM-DD`; see yesterdayIso /
+// resolveKeyDefaults) rather than the settled-quarter default — yesterday, not
+// today, because an in-progress day's price never settles and so never caches.
+// That's just the sensible default for an omitted period, not an exclusion; an
+// explicit day/period is passed through as asked. Separately, price history as
+// a series is served via the `@TICKER.price` range path (priceRangeKey /
+// PriceBar[]), not as point keys. So `AAPL.price` is yesterday's close;
+// `@AAPL.price` is the series.
+export const MARKET = {
+	price: "price",
+} as const;
+
+export type MarketMetric = keyof typeof MARKET;
+
+export function isMarketMetric(value: string): value is MarketMetric {
+	return MARKET.hasOwnProperty(value);
+}
+
 // One position in a fund's basket. `weight` is a fraction of net assets (0.0771
 // = 7.71%), never a percent number — in the DSL only Percentage carries "%"
 // semantics. `symbol` is normalized (BRK.B -> BRK_B, see normalizeSymbol) so a
@@ -155,6 +177,7 @@ export type SectorWeight = {
 export const GROUPS = {
 	...METRICS,
 	etf: ETF,
+	market: MARKET,
 } as const;
 
 // The statement categories: "income_statement" | "balance_sheet" | "cash_flow".

@@ -50,6 +50,7 @@ facts, not the same one at different resolutions.
 | Quarter | `YYYYQ[1-4]` | `2026Q3` | A single fiscal quarter.                     |
 | Fiscal year | `YYYY`  | `2026`    | A full annual report.                        |
 | TTM  | `TTM`        | `TTM`      | Trailing twelve months as of the latest report. |
+| Day  | `YYYY-MM-DD` | `2026-11-25` | A single day — a spot price's close (market metrics). |
 | Latest | `LATEST`   | `LATEST`   | The only period a history-less fact has (see ETF metrics). |
 
 **TTM (Trailing Twelve Months)** is the literal token `TTM` — it is not anchored
@@ -60,10 +61,15 @@ same-string-same-value guarantee for that convenience: the value behind a `TTM`
 key changes as new quarters settle, so it is a live rolling figure, not a frozen
 historical one.
 
-> Not all metrics carry every period form. A price-derived or point-in-time
-> metric may only exist as a quarter; a flow metric (revenue, net income) is the
-> natural TTM candidate. When TTM is absent the resolver may derive it from the
-> four latest quarters rather than store it.
+> Not all metrics carry every period form. A flow metric (revenue, net income)
+> is the natural TTM candidate. A point-in-time market metric (`price`) is
+> different: a bare key (no period) defaults to the `YYYY-MM-DD` of **yesterday**
+> (the latest settled close), since there's no fiscal quarter to fall back to and
+> today's price moves intraday — a key naming today would never cache. That's a
+> default, not an exclusion — an explicit day/period is passed through as asked.
+> Price history as a series lives on the separate `@` range path. When TTM is
+> absent the resolver may derive it from the four latest quarters rather than
+> store it.
 
 ### Metric wildcards
 
@@ -81,6 +87,7 @@ wildcards compose with any period form.
 | `balance_sheet` | Every balance-sheet metric. | `AAPL.balance_sheet.TTM` |
 | `cash_flow` | Every cash-flow metric. | `AAPL.cash_flow.2026Q3` |
 | `etf` | Every ETF metric (see below). | `VOO.etf.LATEST` |
+| `market` | Every market metric (`price`), point-in-time; a bare key defaults to yesterday's day. | `AAPL.market.2026-11-25` |
 
 The group names are the groups in `GROUPS` (`metrics.ts`); `all` is their union.
 Because these names are reserved as wildcards, no concrete metric may share a

@@ -53,13 +53,17 @@ universe so tests and manual runs never touch a live provider or need an API key
   `gross_profit`, `net_income`, `eps`, `total_assets`, `shares_outstanding` with
   predictable values derived from position: `revenue = (index+1) × 1000`,
   `net_income = (index+1) × 100`, etc. So `TEST_STOCK_A.revenue === 1000`,
-  `TEST_STOCK_C.revenue === 3000`.
+  `TEST_STOCK_C.revenue === 3000`. Each also carries a spot `price` (a MARKET
+  metric filed under *yesterday's day*, the day a bare `price` resolves to):
+  `price = (index+1) × 10`, so `TEST_STOCK_A.price === 10`.
 - **`TEST_ETF_A`, `TEST_ETF_B`** — disjoint baskets (A holds stocks A–E, B holds
   F–K, no nesting), weights summing to 1.0, plus `sectors` and the scalar profile
   facts (`net_assets`, `expense_ratio`, …).
 - Stock fundamentals are filed under `latestSettledQuarter()` — the exact period a
   bare metric key canonicalizes to — so a reader can fetch them with **no explicit
-  `at`**. ETF facts live at `LATEST` (all ETF facts must).
+  `at`**. The spot `price` is filed under *yesterday's day* (the day a bare
+  `price` resolves to — today's price never settles), and ETF facts live at
+  `LATEST`.
 
 How to use them:
 

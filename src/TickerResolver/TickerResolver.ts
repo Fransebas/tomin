@@ -1,8 +1,8 @@
 // ---- Branded key types ----
 // Two distinct brands: a point key and a range key. Both go through `get`.
 
-import { PointTickerMetricKey, RangedTickerMetricKey, AllTickerMetricKey, isRangedKey, isTickersQuery, ResolvedFacts, TickerMap, addPointFact, isPointKey, TickersQuery, WriteEntry, parsePointKey, fundamentalsKey, latestSettledQuarter, LATEST_PERIOD, parseRangeKey, Granularity, isoDateFromMillis, priceRangeKey, PriceBar, BatchEntry } from "./models";
-import { isEtfMetric } from "./metrics";
+import { PointTickerMetricKey, RangedTickerMetricKey, AllTickerMetricKey, isRangedKey, isTickersQuery, ResolvedFacts, TickerMap, addPointFact, isPointKey, TickersQuery, WriteEntry, parsePointKey, fundamentalsKey, latestSettledQuarter, yesterdayIso, LATEST_PERIOD, parseRangeKey, Granularity, isoDateFromMillis, priceRangeKey, PriceBar, BatchEntry } from "./models";
+import { isEtfMetric, isMarketMetric } from "./metrics";
 import { CacheResponseStatus, CacheResponse, TickerCache } from "./TickerCache";
 import { TickerDataProvider, TickerListing } from "./TickerDataProvider";
 
@@ -45,6 +45,15 @@ export function resolveKeyDefaults(
 			);
 		}
 		return fundamentalsKey(ticker, metric, LATEST_PERIOD);
+	}
+	// A bare price key (no period) means "the latest settled spot price" —
+	// default it to yesterday's day rather than the settled-quarter default.
+	// Yesterday (not today) because an in-progress day's price moves intraday and
+	// never caches; yesterday's close is final (see yesterdayIso). An explicit
+	// period is left as the caller asked; whether that day actually has a bar is a
+	// cache/provider question, not something this resolver should assume.
+	if (isMarketMetric(metric) && period === undefined) {
+		return fundamentalsKey(ticker, metric, yesterdayIso(today));
 	}
 	if (period !== undefined) return key;
 	return fundamentalsKey(ticker, metric, latestSettledQuarter(today));

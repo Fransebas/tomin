@@ -11,19 +11,21 @@
 //
 // Fundamentals are filed under `latestSettledQuarter()` — the exact period a
 // bare metric key (`TEST_STOCK_A.revenue`) canonicalizes to — so a reader can
-// fetch them with no explicit `at`. ETF facts live at LATEST, as all ETF facts
-// must (see cache/readme.md).
+// fetch them with no explicit `at`. The spot `price` (a MARKET metric) is filed
+// under yesterday, the day a bare `price` resolves to; ETF facts live at LATEST
+// (see cache/readme.md).
 
 import {
 	fundamentalsKey,
 	latestSettledQuarter,
+	yesterdayIso,
 	LATEST_PERIOD,
 	PointEntry,
 	TICKERS_QUERY,
 	TickersEntry,
 	WriteEntry,
 } from "./models";
-import { ETF, Holding, METRICS, SectorWeight } from "./metrics";
+import { ETF, Holding, MARKET, METRICS, SectorWeight } from "./metrics";
 import { TickerCache } from "./TickerCache";
 import {
 	ProviderSource,
@@ -169,6 +171,16 @@ export function testWriteEntries(
 		})),
 	);
 
+	// The spot `price` is a MARKET metric: point-in-time, filed under a day (not
+	// the settled quarter the fundamentals use). It's seeded under yesterday — the
+	// day a bare `TEST_STOCK_A.price` resolves to (see yesterdayIso / resolveKey
+	// Defaults) — so an offline read hits without a provider. Predictable like the
+	// rest: price = base * 10, so TEST_STOCK_A.price === 10.
+	const priceFacts: PointEntry[] = TEST_STOCK_SYMBOLS.map((symbol, i) => ({
+		key: fundamentalsKey(symbol, MARKET.price, yesterdayIso()),
+		value: (i + 1) * 10,
+	}));
+
 	const etfFacts: PointEntry[] = TEST_ETF_SYMBOLS.flatMap((etf) => {
 		const profile = ETF_PROFILE[etf];
 		const etfMetrics: Record<string, unknown> = {
@@ -182,7 +194,7 @@ export function testWriteEntries(
 		}));
 	});
 
-	return [universe, ...stockFacts, ...etfFacts];
+	return [universe, ...stockFacts, ...priceFacts, ...etfFacts];
 }
 
 // Seed a cache with the whole test universe in one batch put. The cache stores

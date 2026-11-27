@@ -7,6 +7,9 @@ import {
 	calendarBuckets,
 	bucketSpan,
 	classifyCoverage,
+	isValidQuery,
+	pricePointEntries,
+	PriceBar,
 } from "./models.js";
 import { resolveKeyDefaults } from "./TickerResolver.js";
 
@@ -93,6 +96,62 @@ describe("resolveKeyDefaults", () => {
 	it("passes a tickers query through untouched", () => {
 		expect(resolveKeyDefaults(TICKERS_QUERY, today)).toBe(TICKERS_QUERY);
 		expect(resolveKeyDefaults("tickers.etf", today)).toBe("tickers.etf");
+	});
+
+	it("defaults a bare spot price to yesterday, not the settled quarter", () => {
+		// today = 2026-07-13, so yesterday = 2026-07-12.
+		expect(resolveKeyDefaults(fundamentalsKey("AAPL", "price"), today))
+			.toBe("AAPL.price.2026-07-12");
+	});
+
+	it("leaves an explicit period/day on a price key alone", () => {
+		expect(resolveKeyDefaults(fundamentalsKey("AAPL", "price", "2026-05-07"), today))
+			.toBe("AAPL.price.2026-05-07");
+		expect(resolveKeyDefaults(fundamentalsKey("AAPL", "price", "2026Q1"), today))
+			.toBe("AAPL.price.2026Q1");
+	});
+});
+
+describe("isValidQuery", () => {
+	it("accepts price as a point market metric", () => {
+		expect(isValidQuery("AAPL.price")).toBe(true);
+		expect(isValidQuery("AAPL.market.price")).toBe(true);
+	});
+
+	it("still accepts statement metrics and rejects unknown ones", () => {
+		expect(isValidQuery("AAPL.revenue")).toBe(true);
+		expect(isValidQuery("AAPL.not_a_metric")).toBe(false);
+	});
+});
+
+describe("pricePointEntries", () => {
+	const bar = (date: string, close: number): PriceBar => ({ date, close });
+
+	it("forward-fills every calendar day from the first bar through `through`", () => {
+		// A gap (no 11-24 bar) and a trailing holiday (11-26) both fill to the prior
+		// close — the Thanksgiving case: AAPL.price.2026-11-26 resolves to 11-25.
+		const bars = [bar("2026-11-23", 10), bar("2026-11-25", 12)];
+		expect(pricePointEntries("AAPL", "price", bars, "2026-11-27")).toEqual([
+			{ key: "AAPL.price.2026-11-23", value: 10 },
+			{ key: "AAPL.price.2026-11-24", value: 10 },
+			{ key: "AAPL.price.2026-11-25", value: 12 },
+			{ key: "AAPL.price.2026-11-26", value: 12 },
+			{ key: "AAPL.price.2026-11-27", value: 12 },
+		]);
+	});
+
+	it("fills at least through the last bar when `through` is earlier", () => {
+		const bars = [bar("2026-11-23", 10), bar("2026-11-25", 12)];
+		const days = pricePointEntries("AAPL", "price", bars, "2026-11-01").map((e) => e.key);
+		expect(days).toEqual([
+			"AAPL.price.2026-11-23",
+			"AAPL.price.2026-11-24",
+			"AAPL.price.2026-11-25",
+		]);
+	});
+
+	it("returns nothing for an empty series", () => {
+		expect(pricePointEntries("AAPL", "price", [])).toEqual([]);
 	});
 });
 

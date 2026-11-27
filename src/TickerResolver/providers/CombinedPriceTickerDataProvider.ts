@@ -12,9 +12,12 @@ import {
 	PriceBar,
 	isRangedKey,
 	isTickersQuery,
+	parsePointKey,
 	parseRangeKey,
 	priceRangeKey,
+	pricePointEntries,
 } from "../models";
+import { isMarketMetric } from "../metrics";
 import { TickerDataProvider, TickerListing } from "../TickerDataProvider";
 
 // A TickerDataProvider that stitches two sources into one series: a `history`
@@ -34,6 +37,10 @@ import { TickerDataProvider, TickerListing } from "../TickerDataProvider";
 //     We never interleave within the overlap, so the two sources' adjustment
 //     bases are never blended inside a single window — the seam is a clean cut at
 //     history's last date.
+//   - point (price, e.g. `AAPL.price.2026-11-25`) — price data, not a statement:
+//     stitch the two price series exactly as the range path does, then fan the
+//     merged series out one point fact per day. Neither side serves a price point
+//     directly, so each contributes its range and the merge-to-points happens here.
 //   - point (fundamentals) — the local DB has no statements, so delegate straight
 //     to `recent`.
 //   - tickers (universe) — union both universes by symbol, merging the `source`
@@ -79,6 +86,14 @@ export class CombinedPriceTickerDataProvider implements TickerDataProvider {
 		}
 		if (isRangedKey(key)) {
 			return this.fetchRange(key);
+		}
+		// A spot `price` is a point key, but it is price data, not a statement — it
+		// comes from the same stitched price series as the range path, converted to
+		// one point fact per day. (Neither side serves a price *point* directly: the
+		// local DB has no point path, and the network feed's point path is
+		// fundamentals-only — so we fetch each side's range and convert here.)
+		if (isMarketMetric(parsePointKey(key).metric)) {
+			return this.fetchPricePoints(key);
 		}
 		// Fundamentals have no local source; the network provider owns them.
 		return this.recent.fetch(key);
@@ -132,6 +147,48 @@ export class CombinedPriceTickerDataProvider implements TickerDataProvider {
 		// Same canonical shape every price provider returns: the whole series as one
 		// entry under the bare daily key.
 		return [{ key: bareKey, value: merged }];
+	}
+
+	// ---- price point path ----
+
+	// A spot price as point facts, stitched from the same two sources as the range
+	// path: fetch each side's whole daily series (as a range — the only shape a
+	// price source serves), merge with the same seam, then fan the merged series
+	// out one point entry per day (`TICKER.price.YYYY-MM-DD` -> that day's close).
+	// A bare `AAPL.price` resolves to yesterday, which the merged series covers.
+	private async fetchPricePoints(key: PointTickerMetricKey): Promise<PointEntry[]> {
+		const { ticker, metric } = parsePointKey(key);
+		const bareKey = priceRangeKey(
+			ticker,
+			metric,
+			undefined,
+			undefined,
+			Granularity.Daily,
+		);
+		const [history, recent] = await Promise.all([
+			this.fetchSide(this.history, bareKey),
+			this.fetchSide(this.recent, bareKey),
+		]);
+
+		if (history.error && recent.error) {
+			throw new Error(
+				`No price source resolved ${key}:\n` +
+				`  history: ${history.error.message}\n` +
+				`  recent:  ${recent.error.message}`,
+			);
+		}
+
+		const merged = stitchSeries(history.bars, recent.bars);
+		// Forward-fill to one fact per calendar day so weekends/holidays resolve to
+		// the prior close rather than a miss (see pricePointEntries).
+		const entries = pricePointEntries(ticker, metric, merged);
+		if (this.verbose) {
+			console.error(
+				`[combined] ${ticker}.${metric} points: ${history.bars.length} history + ` +
+				`${recent.bars.length} recent -> ${entries.length} days`,
+			);
+		}
+		return entries;
 	}
 
 	// Fetch one side's price series, folding a throw into a SideResult so a missing

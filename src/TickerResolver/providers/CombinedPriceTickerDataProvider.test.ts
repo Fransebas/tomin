@@ -128,6 +128,31 @@ describe("CombinedPriceTickerDataProvider", () => {
 		expect(value).toEqual({ revenue: 1000 });
 	});
 
+	it("stitches a price POINT key from both sides into one fact per day", async () => {
+		// Each side serves only a range; the composite converts the stitched series
+		// to point facts, so a price point never reaches a side's fundamentals path.
+		const history = stubProvider({
+			range: [bar("2020-01-01", 1), bar("2020-01-02", 2)],
+			point: new Error("local has no point path"),
+		});
+		const recent = stubProvider({
+			range: [bar("2020-01-02", 99), bar("2020-01-03", 3)],
+			point: new Error("network point path is fundamentals-only"),
+		});
+		const combined = new CombinedPriceTickerDataProvider(history, recent, noBatch);
+
+		const entries = await combined.fetch("AAPL.price.2020-01-03" as any);
+		const byKey = new Map<string, unknown>(entries.map((e) => [e.key as string, e.value]));
+		expect(byKey.get("AAPL.price.2020-01-01")).toBe(1);
+		// overlap keeps history's value (2), not recent's 99
+		expect(byKey.get("AAPL.price.2020-01-02")).toBe(2);
+		expect(byKey.get("AAPL.price.2020-01-03")).toBe(3);
+		// forward-filled past the last bar: a later day carries the last close (3)
+		expect(byKey.get("AAPL.price.2020-01-06")).toBe(3);
+		// nothing before the first bar
+		expect(byKey.has("AAPL.price.2019-12-31")).toBe(false);
+	});
+
 	it("unions universes by symbol, merging source arrays", async () => {
 		const history = stubProvider({
 			universe: [

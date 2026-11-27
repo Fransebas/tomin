@@ -8,6 +8,7 @@ import {
 	parseRangeKey,
 	priceRangeKey,
 	PriceBar,
+	pricePointEntries,
 	LATEST_PERIOD,
 	Period,
 	TICKERS_QUERY,
@@ -32,6 +33,7 @@ import {
 	ETF,
 	EtfMetric,
 	isEtfMetric,
+	isMarketMetric,
 	Holding,
 	SectorWeight,
 } from "../metrics";
@@ -194,8 +196,15 @@ const METRIC_ENDPOINTS: Record<string, StatementEndpoint> = (() => {
 	return index;
 })();
 
-// The only metric served by the range (price) path today.
+// The `price` metric, served on both the range path (a series) and the point
+// path (one fact per day, the spot close).
 const PRICE_METRIC = "price";
+
+// How many daily bars to pull for the price point path. ~400 trading days is a
+// little over a year, enough to cover yesterday (and recent days) across any run
+// of weekends/holidays, without hoarding the whole 5000-bar history as point
+// rows — the range path is where deep history lives.
+const PRICE_POINT_OUTPUT = 400;
 
 // This provider's source tag, stamped onto every listing it returns (see
 // TickerListing.source). Matches the "twelvedata" key in providers/index.ts.
@@ -404,6 +413,9 @@ export class TwelveDataTickerDataProvider implements TickerDataProvider {
 		// ETF facts come from their own endpoint and, unlike a statement, are
 		// period-less — a separate path rather than a fourth FIELD_MAPS entry.
 		if (isEtfMetric(metric)) return this.fetchEtfComposition(ticker);
+		// `price` is a point-in-time market metric, not a statement line: it comes
+		// from the daily series, one point entry per trading day.
+		if (isMarketMetric(metric)) return this.fetchPricePoints(ticker);
 		const endpoint = METRIC_ENDPOINTS[metric];
 		if (endpoint === undefined) {
 			throw new Error(
@@ -500,6 +512,41 @@ export class TwelveDataTickerDataProvider implements TickerDataProvider {
 			);
 		}
 		return entries;
+	}
+
+	// ---- price point path ----
+
+	// A spot price as point facts: pull roughly the last year of daily bars and
+	// fan them out one point fact per CALENDAR day (`TICKER.price.YYYY-MM-DD` ->
+	// that day's close, forward-filled over weekends/holidays; see
+	// pricePointEntries). Unlike the range path (which hoards the whole history
+	// under one key), the point path files each day under its own key, so a read
+	// for any cached day is a plain point hit. A bare `AAPL.price` resolves to
+	// yesterday, which this window covers. The requested key's day is ignored and
+	// the window always fetched, for the same reason the range path ignores
+	// from/to: one call warms the neighbourhood, so a later nearby day is cached.
+	private async fetchPricePoints(ticker: string): Promise<PointEntry[]> {
+		const url = this.url("/time_series", {
+			symbol: ticker,
+			interval: "1day",
+			outputsize: String(PRICE_POINT_OUTPUT),
+		});
+		const doc = (await this.getJson(url)) as Record<string, unknown>;
+		const values = doc.values;
+		if (!Array.isArray(values)) {
+			throw new Error(
+				`Twelve Data /time_series for ${ticker} had no "values" array`,
+			);
+		}
+
+		const bars: PriceBar[] = [];
+		for (const row of values as Record<string, unknown>[]) {
+			const bar = valueToPriceBar(row);
+			if (bar !== undefined) bars.push(bar);
+		}
+		// Forward-fill to one fact per calendar day so weekends/holidays resolve to
+		// the prior close rather than a miss (see pricePointEntries).
+		return pricePointEntries(ticker, PRICE_METRIC, bars);
 	}
 
 	// ---- range (price) path ----

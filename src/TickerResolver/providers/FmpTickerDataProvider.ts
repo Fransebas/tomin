@@ -23,9 +23,11 @@ import {
 	parseRangeKey,
 	priceRangeKey,
 	PriceBar,
-	Granularity
+	Granularity,
+	isoDateFromMillis,
+	pricePointEntries,
 } from "../models";
-import { METRICS, Metric } from "../metrics";
+import { METRICS, Metric, isMarketMetric } from "../metrics";
 
 // A TickerDataProvider backed by Financial Modeling Prep (financialmodelingprep.com).
 //
@@ -181,8 +183,11 @@ const METRIC_ENDPOINTS: Record<string, StatementEndpoint> = (() => {
 	return index;
 })();
 
-// The only metric served by the range path today.
+// The `price` metric, served on both the range path (a series) and the point
+// path (one fact per day, the spot close).
 const PRICE_METRIC = "price";
+
+const MS_PER_DAY = 86_400_000;
 
 // This provider's source tag, stamped onto every listing it returns (see
 // TickerListing.source). Matches the "fmp" key in providers/index.ts.
@@ -322,6 +327,11 @@ export class FmpTickerDataProvider implements TickerDataProvider {
 
 	private async fetchPoint(key: PointTickerMetricKey): Promise<PointEntry[]> {
 		const { ticker, metric } = parsePointKey(key);
+		// `price` is a point-in-time market metric, not a statement line: it comes
+		// from the daily price series, one point entry per trading day.
+		if (isMarketMetric(metric)) {
+			return this.fetchPricePoints(ticker);
+		}
 		const endpoint = METRIC_ENDPOINTS[metric];
 		if (endpoint === undefined) {
 			throw new Error(
@@ -356,6 +366,44 @@ export class FmpTickerDataProvider implements TickerDataProvider {
 			}
 		}
 		return entries;
+	}
+
+	// A spot price as point facts: pull roughly the last year of daily bars and
+	// fan them out one point fact per CALENDAR day (`TICKER.price.YYYY-MM-DD` ->
+	// that day's close, forward-filled over weekends/holidays; see
+	// pricePointEntries). Unlike the range path (which hoards the whole history
+	// under one key), the point path files each day under its own key, so a read
+	// for any cached day is a plain point hit. A bare `AAPL.price` resolves to
+	// yesterday, which this window covers. We ignore the requested key's day and
+	// always fetch the window, for the same reason the range path ignores from/to:
+	// one call warms the neighbourhood, so a later nearby day is already cached.
+	private async fetchPricePoints(ticker: string): Promise<PointEntry[]> {
+		const now = Date.now();
+		const to = isoDateFromMillis(now);
+		const from = isoDateFromMillis(now - 366 * MS_PER_DAY);
+		const url = this.unlimitedUrl(`/historical-price-eod/full`, {
+			symbol: ticker,
+			from,
+			to,
+		});
+		const doc = await this.getJson(url);
+		const historical = Array.isArray(doc)
+			? doc
+			: (doc as { historical?: unknown[] })?.historical;
+		if (!Array.isArray(historical)) {
+			throw new Error(
+				`FMP historical-price-eod for ${ticker} had no price array`,
+			);
+		}
+
+		const bars: PriceBar[] = [];
+		for (const row of historical as Record<string, unknown>[]) {
+			const bar = fmpBarToPriceBar(row);
+			if (bar !== undefined) bars.push(bar);
+		}
+		// Forward-fill to one fact per calendar day so weekends/holidays resolve to
+		// the prior close rather than a miss (see pricePointEntries).
+		return pricePointEntries(ticker, PRICE_METRIC, bars);
 	}
 
 	// ---- range (price) path ----

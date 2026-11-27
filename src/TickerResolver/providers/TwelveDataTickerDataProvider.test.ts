@@ -223,6 +223,34 @@ describe("TwelveDataTickerDataProvider universe", () => {
 	});
 });
 
+describe("TwelveDataTickerDataProvider price points", () => {
+	it("fans the daily series into forward-filled per-day point facts (close)", async () => {
+		const f = routeFetch({
+			"/time_series": {
+				meta: { symbol: "VOO", interval: "1day" },
+				values: [
+					{ datetime: "2023-09-29", open: "10.0", high: "11.0", low: "9.5", close: "10.5", volume: "1000" },
+					{ datetime: "2023-09-28", close: "10.2" },
+					// A bar with no usable close is dropped (no point entry).
+					{ datetime: "2023-09-27", open: "9.0" },
+				],
+				status: "ok",
+			},
+		});
+		// A bare-day point key routes through fetchPoint -> fetchPricePoints.
+		const key = fundamentalsKey("VOO", "price", "2023-09-29");
+		const entries = await provider(f).fetch(key as PointTickerMetricKey);
+		const byKey = new Map(entries.map((e) => [e.key, e.value]));
+
+		expect(byKey.get(fundamentalsKey("VOO", "price", "2023-09-28"))).toBe(10.2);
+		expect(byKey.get(fundamentalsKey("VOO", "price", "2023-09-29"))).toBe(10.5);
+		// forward-filled: the weekend after the last bar carries the last close
+		expect(byKey.get(fundamentalsKey("VOO", "price", "2023-09-30"))).toBe(10.5);
+		// nothing before the first kept bar (the dropped 2023-09-27 is not emitted)
+		expect(byKey.has(fundamentalsKey("VOO", "price", "2023-09-27"))).toBe(false);
+	});
+});
+
 describe("TwelveDataTickerDataProvider errors", () => {
 	it("surfaces a 200 error envelope's message", async () => {
 		const f = routeFetch({
