@@ -218,6 +218,33 @@ print(PLTR.revenue)
 print(PLTR.net_income / PLTR.revenue)   // net margin, computed inline
 ```
 
+### Price
+
+`price` reads a stock's spot price as a plain number — the close of the most
+recent settled trading day. Being a number, it works anywhere a number does:
+comparisons, arithmetic, filtering a basket.
+
+```
+print(AAPL.price)
+
+for each h in TEST_ETF_A:
+    if h.stock.price >= 100:   // keep only names trading at $100+
+        + h.stock, 10%
+    end
+end
+```
+
+A bare `AAPL.price` resolves to **yesterday's** close, not today's. An
+in-progress session's price keeps moving, so pinning it to today would hand back
+a different number every run and never settle into the cache — yesterday's close
+is final. If yesterday was a non-trading day (a weekend, or a holiday like
+Thanksgiving), `price` carries the most recent prior close, so it always has a
+value rather than coming back empty.
+
+> For a full historical price *series* rather than a single day, query the price
+> range from the CLI (`@TICKER.price`) — see
+> [Querying ticker data directly](/guide/cli#querying-ticker-data-directly).
+
 ### Per-share view
 
 Any ticker also exposes `.per_share`, a view that divides an income-statement
