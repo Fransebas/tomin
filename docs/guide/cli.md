@@ -57,9 +57,14 @@ of any script — useful for exploring what data is available.
 | `tomin seed` | Seed a self-contained synthetic universe (`TEST_STOCK_A`…`K`, `TEST_ETF_A`/`B`) into the cache — no provider call, deterministic, re-runnable. Handy for trying scripts with no API key. |
 
 Shared flags across the data commands: `--source <name>` (`fmp` \| `alphavantage`
-\| `twelvedata` \| `local` \| `combined:<name>`, default `combined:alphavantage`),
-`--cache <path>` (SQLite cache file, default `cache.sqlite`), `--json`,
-`-v`/`--verbose`.
+\| `twelvedata` \| `local` \| `alpaca` \| `routed:<kind>=<source>,...`, default
+`routed:market=alpaca,default=alphavantage` — prices from Alpaca, everything
+else from Alpha Vantage; a `routed:` string always spells out its own
+`default=`, there is no implicit fallback), `--cache <path>` (SQLite cache
+file, default `cache.sqlite`), `--json`, `-v`/`--verbose`.
+
+Set `TOMIN_SOURCE` in `.env` to change the default `--source` without passing it
+on every invocation.
 
 ```sh
 tomin seed

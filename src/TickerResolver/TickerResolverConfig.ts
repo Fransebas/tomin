@@ -9,8 +9,9 @@ export type QueryType = "fundamentals" | "prices" | "universe";
 
 // A provider source name understood by `createProvider` in providers/index.ts —
 // a bare source ("fmp", "alphavantage", "local", "alpaca") or a composite
-// ("combined:alphavantage"). Kept as a string, not the ProviderSource enum,
-// because the enum has no member for the `combined:` forms.
+// ("routed:market=alpaca,fundamentals=fmp,default=alphavantage" — `default` is
+// required, no implicit fallback). Kept as a string, not the ProviderSource
+// enum, because the enum has no member for the `routed:` forms.
 export type ProviderSourceName = string;
 
 // One source per query family.

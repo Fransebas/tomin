@@ -10,9 +10,12 @@ import {
 	PriceBar,
 	isRangedKey,
 	isTickersQuery,
+	parsePointKey,
 	parseRangeKey,
 	priceRangeKey,
+	pricePointEntries,
 } from "../models";
+import { isMarketMetric } from "../metrics";
 import {
 	TickerDataProvider,
 	ProviderSource,
@@ -197,6 +200,16 @@ export class AlpacaTickerDataProvider implements TickerDataProvider {
 		if (isRangedKey(key)) {
 			return this.fetchRange(key);
 		}
+		const { ticker, metric } = parsePointKey(key);
+		// `price` is the one point-in-time market metric this provider knows: the
+		// same daily bar series the range path fetches, fanned out to one point
+		// fact per calendar day (forward-filled over weekends/holidays; see
+		// pricePointEntries). Everything else (a statement line item) still has
+		// no Alpaca source.
+		if (isMarketMetric(metric)) {
+			const bars = await this.fetchAllBars(ticker);
+			return pricePointEntries(ticker, PRICE_METRIC, bars);
+		}
 		throw new Error(
 			`Alpaca provider has no fundamentals; point key "${key}" has no Alpaca source (use a network provider)`,
 		);
@@ -205,7 +218,26 @@ export class AlpacaTickerDataProvider implements TickerDataProvider {
 	// ---- range (price) path ----
 
 	// Fetch the ticker's whole daily series from `start` to now, following
-	// pagination, and hand it back as one entry under the bare (windowless) daily
+	// pagination. Shared by the range path (wraps the bars in a RangeEntry) and
+	// the point path (fans them out to one point fact per day) — same data,
+	// same cost, two different shapes out.
+	private async fetchAllBars(ticker: string): Promise<PriceBar[]> {
+		const bars: PriceBar[] = [];
+		let pageToken: string | undefined;
+		do {
+			const doc = await this.getBars(ticker, pageToken);
+			for (const raw of doc.bars ?? []) {
+				const bar = alpacaBarToPriceBar(raw);
+				if (bar !== undefined) bars.push(bar);
+			}
+			// Alpaca returns null (not absent) on the final page; normalize to
+			// undefined so the loop terminates.
+			pageToken = doc.next_page_token ?? undefined;
+		} while (pageToken !== undefined);
+		return bars;
+	}
+
+	// Hand the whole series back as one entry under the bare (windowless) daily
 	// key — byte-identical in shape to an FMP- or AV-warmed series, so the read
 	// key's from/to are ignored and the cache serves any sub-window.
 	private async fetchRange(
@@ -225,19 +257,7 @@ export class AlpacaTickerDataProvider implements TickerDataProvider {
 			);
 		}
 
-		const bars: PriceBar[] = [];
-		let pageToken: string | undefined;
-		do {
-			const doc = await this.getBars(ticker, pageToken);
-			for (const raw of doc.bars ?? []) {
-				const bar = alpacaBarToPriceBar(raw);
-				if (bar !== undefined) bars.push(bar);
-			}
-			// Alpaca returns null (not absent) on the final page; normalize to
-			// undefined so the loop terminates.
-			pageToken = doc.next_page_token ?? undefined;
-		} while (pageToken !== undefined);
-
+		const bars = await this.fetchAllBars(ticker);
 		const canonical = priceRangeKey(
 			ticker,
 			PRICE_METRIC,

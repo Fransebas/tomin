@@ -37,8 +37,8 @@ data), but every method returns plain data instead of printing or exiting.
 import { Tomin } from "tomin";
 
 const tomin = await Tomin.create({
-  cache: "cache.sqlite",             // default
-  source: "combined:alphavantage",   // default data provider
+  cache: "cache.sqlite",                             // default
+  source: "routed:market=alpaca,default=alphavantage", // default: prices from Alpaca, everything else from Alpha Vantage
   verbose: false,
 });
 

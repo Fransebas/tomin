@@ -1067,9 +1067,23 @@ program.name("tomin").description("tomin dev CLI").showHelpAfterError();
 // Each shared flag is built by one factory so its spelling and default can't
 // drift between commands; only wording (and the cache-tier source default)
 // varies per command, and that comes in as an argument.
+// The out-of-the-box default: prices (Alpaca, ~2 years of daily bars) come
+// from a different source than everything else, via the "market" route;
+// fundamentals/etf/tickers fall through to the explicit `default` leg, Alpha
+// Vantage — spelled out here rather than left as an implicit fallback (see
+// providers/index.ts: a `routed:` string always names its own default, so
+// reading the string is enough to know every source it talks to). Batch price
+// reads need no separate entry — fetchBatch falls back to the "market" route
+// when unset, and Alpaca is the one source with a real batch endpoint.
+const DEFAULT_SOURCE = "routed:market=alpaca,default=alphavantage";
+
+// TOMIN_SOURCE lets a default combination (e.g. a different `routed:...` mix)
+// live in `.env` instead of being retyped on every invocation; an explicit
+// `--source` on the command line still wins. Read lazily (not at module load)
+// so a test or embedder that sets it after import still takes effect.
 const sourceOption = (
-	description = "Data provider to use: fmp | alphavantage | twelvedata | local | combined:<recent> (e.g. combined:alphavantage stitches the local history DB onto a fresh network tail)",
-	defaultSource = "combined:alphavantage",
+	description = "Data provider to use: fmp | alphavantage | twelvedata | local | alpaca | routed:<kind>=<source>,... (e.g. routed:market=alpaca,fundamentals=fmp,default=alphavantage sends each request kind to a different source; \"default\" is required — no implicit fallback). Defaults to $TOMIN_SOURCE when set.",
+	defaultSource = process.env.TOMIN_SOURCE || DEFAULT_SOURCE,
 ) => new Option("--source <name>", description).default(defaultSource);
 
 const cacheOption = (description = "SQLite cache file for the resolver") =>
@@ -1248,6 +1262,9 @@ Environment (set the one matching --source):
   FMP_API_KEY           API key for financialmodelingprep.com (--source fmp)
   ALPHAVANTAGE_API_KEY  API key for alphavantage.co       (--source alphavantage)
   TWELVEDATA_API_KEY    API key for twelvedata.com        (--source twelvedata)
+  TOMIN_SOURCE          Default --source for every command, e.g.
+                        "routed:market=alpaca,fundamentals=fmp,default=alphavantage"
+                        — put it in .env instead of passing --source every time.
 
 Examples:
   npm run cli -- fetch VOO.revenue AAPL.net_income

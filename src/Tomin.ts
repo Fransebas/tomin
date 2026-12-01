@@ -42,10 +42,17 @@ import type {
 } from "./TickerResolver/TickerResolver.js";
 import TickerDataCollector from "./TickerDataCollector.js";
 
+// Prices come from Alpaca (the "market" route); fundamentals/etf/tickers fall
+// through to the explicit `default` leg, Alpha Vantage — a `routed:` string
+// always names its own default, there is no implicit fallback (see
+// providers/index.ts). Batch price reads need no separate entry — fetchBatch
+// falls back to the "market" route when unset.
+const DEFAULT_SOURCE = "routed:market=alpaca,default=alphavantage";
+
 export interface TominOptions {
 	/** SQLite cache file for the resolver. Default `"cache.sqlite"`. */
 	cache?: string;
-	/** Data provider backing a cache miss. Default `"combined:alphavantage"`. */
+	/** Data provider backing a cache miss. Default `DEFAULT_SOURCE` (see Tomin.ts). */
 	source?: string;
 	/** Verbose provider logging. Default `false`. */
 	verbose?: boolean;
@@ -75,7 +82,7 @@ export class Tomin {
 	 * is missing (see createProvider).
 	 */
 	static async create(opts: TominOptions = {}): Promise<Tomin> {
-		// Dynamic import so the Node-only provider factory (local/combined,
+		// Dynamic import so the Node-only provider factory (local/routed,
 		// node:sqlite, process.env) never lands in a web bundle's static graph.
 		// The browser path uses createWebTickerResolver + fromHandle instead.
 		const { createTickerResolver } = await import(
@@ -83,7 +90,7 @@ export class Tomin {
 		);
 		const handle = await createTickerResolver(
 			opts.cache ?? "cache.sqlite",
-			opts.source ?? "combined:alphavantage",
+			opts.source ?? DEFAULT_SOURCE,
 			opts.verbose ?? false,
 		);
 		return Tomin.fromHandle(handle);

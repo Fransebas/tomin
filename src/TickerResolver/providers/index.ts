@@ -2,16 +2,17 @@ import { TickerDataProvider } from "../TickerDataProvider";
 import { FmpTickerDataProvider } from "./FmpTickerDataProvider";
 import { AlphaVantageTickerDataProvider } from "./AlphaVantageTickerDataProvider";
 import { LocalPriceTickerDataProvider } from "./local/LocalPriceTickerDataProvider";
-import { CombinedPriceTickerDataProvider } from "./CombinedPriceTickerDataProvider";
 import { AlpacaTickerDataProvider } from "./AlpacaTickerDataProvider";
 import { TwelveDataTickerDataProvider } from "./TwelveDataTickerDataProvider";
+import { RoutedTickerDataProvider, RouteKind } from "./RoutedTickerDataProvider";
 
 export { FmpTickerDataProvider } from "./FmpTickerDataProvider";
 export { AlphaVantageTickerDataProvider } from "./AlphaVantageTickerDataProvider";
 export { LocalPriceTickerDataProvider } from "./local/LocalPriceTickerDataProvider";
-export { CombinedPriceTickerDataProvider } from "./CombinedPriceTickerDataProvider";
 export { AlpacaTickerDataProvider } from "./AlpacaTickerDataProvider";
 export { TwelveDataTickerDataProvider } from "./TwelveDataTickerDataProvider";
+export { RoutedTickerDataProvider } from "./RoutedTickerDataProvider";
+export type { RouteKind, RoutedProviderConfig } from "./RoutedTickerDataProvider";
 
 // ---- Provider factory ----
 //
@@ -79,12 +80,17 @@ export const PROVIDERS: Record<string, ProviderSpec> = {
 	},
 };
 
-// The prefix that selects the combined provider: `combined:<recent>` stitches
-// the local history DB onto a fresh tail from the named network source, e.g.
-// `combined:alphavantage` or `combined:fmp`. The `<recent>` half is built through
-// createProvider like any other source (so its API key is required), while the
-// history half is always `local`.
-const COMBINED_PREFIX = "combined:";
+// The prefix that selects the routed provider: `routed:<kind>=<source>,...`
+// sends each request kind to a different named source, e.g.
+// `routed:market=alpaca,fundamentals=fmp,default=alphavantage`. A kind left
+// unlisted falls back to `default` — which a routed string MUST name
+// explicitly; there is no implicit fallback source. Spelling it out keeps the
+// string self-describing: reading it is enough to know every source it talks
+// to, with nothing hidden in this factory. The special kind `batch` picks the
+// source for fetchBatch (defaults to the `market` route, like
+// RoutedTickerDataProvider itself).
+const ROUTED_PREFIX = "routed:";
+const ROUTE_KINDS: readonly RouteKind[] = ["market", "etf", "fundamentals", "tickers"];
 
 // The source names the factory knows how to build.
 export function providerSources(): string[] {
@@ -98,20 +104,43 @@ export function createProvider(
 	source: string,
 	verbose = false,
 ): TickerDataProvider {
-	// `combined:<recent>` composes the local history DB with a network feed.
-	if (source.startsWith(COMBINED_PREFIX)) {
-		const recentSource = source.slice(COMBINED_PREFIX.length);
-		if (!recentSource) {
+	// `routed:<kind>=<source>,...` builds each leg through createProvider itself,
+	// so a routed source can name any other source and its own API key
+	// requirements are enforced the same way.
+	if (source.startsWith(ROUTED_PREFIX)) {
+		const pairs = source.slice(ROUTED_PREFIX.length).split(",").filter(Boolean);
+		const routes: Partial<Record<RouteKind, TickerDataProvider>> = {};
+		let defaultProvider: TickerDataProvider | undefined;
+		let batchProvider: TickerDataProvider | undefined;
+		for (const pair of pairs) {
+			const [kind, sourceName] = pair.split("=");
+			if (!kind || !sourceName) {
+				throw new Error(
+					`malformed routed entry "${pair}", expected "<kind>=<source>" (e.g. "market=alpaca")`,
+				);
+			}
+			const provider = createProvider(sourceName, verbose);
+			if (kind === "default") {
+				defaultProvider = provider;
+			} else if (kind === "batch") {
+				batchProvider = provider;
+			} else if ((ROUTE_KINDS as string[]).includes(kind)) {
+				routes[kind as RouteKind] = provider;
+			} else {
+				throw new Error(
+					`unknown route kind "${kind}" (choose one of: ${ROUTE_KINDS.join(", ")}, default, batch)`,
+				);
+			}
+		}
+		if (!defaultProvider) {
 			throw new Error(
-				`combined source needs a recent feed, e.g. "combined:alphavantage" (choose one of: ${providerSources().join(", ")})`,
+				`routed source "${source}" needs an explicit "default=<source>" entry (e.g. "default=alphavantage") — there is no implicit fallback`,
 			);
 		}
-		const history = createProvider("local", verbose);
-		const recent = createProvider(recentSource, verbose);
-		// Batch (price) reads route to Alpaca — the one source with a real batch
-		// endpoint; the per-key feeds above can't batch without burning quota.
-		const batch = createProvider("alpaca", verbose);
-		return new CombinedPriceTickerDataProvider(history, recent, batch, {
+		return new RoutedTickerDataProvider({
+			default: defaultProvider,
+			routes,
+			batch: batchProvider,
 			verbose,
 		});
 	}

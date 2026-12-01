@@ -25,7 +25,7 @@ about the *mechanism*, especially the price (range) cache.
   │ TickerCache    │  │ TickerDataProvider    │
   │ (SqliteTicker  │  │ (Alpaca / Local /     │
   │  Cache)        │  │  AlphaVantage / FMP / │
-  │  — SQLite      │  │  Combined)            │
+  │  — SQLite      │  │  Routed)              │
   └───────────────┘  └──────────────────────┘
 ```
 

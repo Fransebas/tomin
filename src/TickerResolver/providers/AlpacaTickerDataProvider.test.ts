@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { AlpacaTickerDataProvider } from "./AlpacaTickerDataProvider";
 import {
 	priceRangeKey,
+	fundamentalsKey,
 	Granularity,
 	PriceBar,
 	PointTickerMetricKey,
@@ -116,6 +117,28 @@ describe("AlpacaTickerDataProvider", () => {
 		await expect(
 			provider.fetch(TICKERS_QUERY as TickersQuery),
 		).rejects.toThrow(/universe/);
+	});
+
+	it("fans a price point key into forward-filled per-day facts from the same bar series", async () => {
+		const provider = new AlpacaTickerDataProvider({
+			apiKeyId: "id",
+			apiSecret: "secret",
+			fetchImpl: pagedFetch(),
+		});
+		// A bare point key (no period) routes through the same bars as the range
+		// path, not the fundamentals throw.
+		const entries = await provider.fetch(
+			fundamentalsKey("VOO", "price") as PointTickerMetricKey,
+		);
+		const byKey = new Map(entries.map((e) => [e.key, e.value]));
+
+		expect(byKey.get(fundamentalsKey("VOO", "price", "2021-01-04"))).toBe(10.5);
+		expect(byKey.get(fundamentalsKey("VOO", "price", "2021-01-05"))).toBe(11.5);
+		expect(byKey.get(fundamentalsKey("VOO", "price", "2021-01-06"))).toBe(12.5);
+		// forward-filled: the day after the last kept bar carries its close
+		expect(byKey.get(fundamentalsKey("VOO", "price", "2021-01-07"))).toBe(12.5);
+		// nothing before the first bar
+		expect(byKey.has(fundamentalsKey("VOO", "price", "2021-01-03"))).toBe(false);
 	});
 });
 
