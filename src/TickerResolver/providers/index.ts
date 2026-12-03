@@ -5,6 +5,8 @@ import { LocalPriceTickerDataProvider } from "./local/LocalPriceTickerDataProvid
 import { AlpacaTickerDataProvider } from "./AlpacaTickerDataProvider";
 import { TwelveDataTickerDataProvider } from "./TwelveDataTickerDataProvider";
 import { RoutedTickerDataProvider, RouteKind } from "./RoutedTickerDataProvider";
+import type { ConfigSource } from "./config/ConfigSource";
+import { EnvConfigSource } from "./config/EnvConfigSource";
 
 export { FmpTickerDataProvider } from "./FmpTickerDataProvider";
 export { AlphaVantageTickerDataProvider } from "./AlphaVantageTickerDataProvider";
@@ -97,12 +99,16 @@ export function providerSources(): string[] {
 	return Object.keys(PROVIDERS);
 }
 
-// Build a provider for `source`, reading its API key from the environment.
-// Throws with an actionable message if the source is unknown or its key is
-// missing; callers decide how to surface that (the CLI turns it into an exit).
+// Build a provider for `source`, reading its API key from `config` (defaults
+// to the environment — the same process.env lookup this always did, just
+// swappable so TominFactory.createWithSettings can hand in explicit settings
+// instead of reading them from process.env). Throws with an actionable
+// message if the source is unknown or its key is missing; callers decide how
+// to surface that (the CLI turns it into an exit).
 export function createProvider(
 	source: string,
 	verbose = false,
+	config: ConfigSource = EnvConfigSource.fromDotEnv(),
 ): TickerDataProvider {
 	// `routed:<kind>=<source>,...` builds each leg through createProvider itself,
 	// so a routed source can name any other source and its own API key
@@ -119,7 +125,7 @@ export function createProvider(
 					`malformed routed entry "${pair}", expected "<kind>=<source>" (e.g. "market=alpaca")`,
 				);
 			}
-			const provider = createProvider(sourceName, verbose);
+			const provider = createProvider(sourceName, verbose, config);
 			if (kind === "default") {
 				defaultProvider = provider;
 			} else if (kind === "batch") {
@@ -154,10 +160,10 @@ export function createProvider(
 	if (spec.envKey === undefined) {
 		return spec.make("", verbose);
 	}
-	const apiKey = process.env[spec.envKey];
+	const apiKey = config.get(spec.envKey);
 	if (!apiKey) {
 		throw new Error(
-			`${spec.envKey} is not set (export it or add it to .env)`,
+			`${spec.envKey} is not set (export it, add it to .env, or pass it in settings)`,
 		);
 	}
 	return spec.make(apiKey, verbose);

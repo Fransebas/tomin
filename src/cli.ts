@@ -10,7 +10,6 @@ import type {
 import { createTickerResolver } from "./TickerResolver/createResolver.js";
 import {
 	AllTickerMetricKey,
-	divideBars,
 	PointTickerMetricKey,
 	RangedTickerMetricKey, isRangedKey,
 	isTickersQuery,
@@ -27,13 +26,10 @@ import {
 	TEST_STOCK_SYMBOLS,
 } from "./TickerResolver/testFixtures.js";
 import Interpreter from "./Interpreter.js";
-import { createTickerResolver as createResolverHandle } from "./TickerResolver/createResolver.js";
-import { BacktestCalculator } from "./backtest/BacktestCalculator.js";
-import { NaiveBacktestCalculator } from "./backtest/NaiveBacktestCalculator.js";
+import { TominFactory } from "./TominFactory.js";
+import type { Tomin } from "./Tomin.js";
 import { TerminalBacktestRenderer } from "./backtest/TerminalBacktestRenderer.js";
-import type { BacktestResult, CurvePoint } from "./backtest/types.js";
 import { Portfolio } from "./builtins/Portfolio.js";
-import { Position } from "./builtins/Position.js";
 import { Percentage } from "./models/Percentage.js";
 import TickerDataCollector from "./TickerDataCollector.js";
 import { isPageable, scrollTable } from "./pager.js";
@@ -109,12 +105,15 @@ async function runScript(
 	const parsed = parse(script.endsWith("\n") ? script : script + "\n");
 	failOnParseErrors(parsed, script, sourceName);
 
-	const handle = await createResolverHandle(opts.cache, opts.source, opts.verbose);
-	const interpreter = await Interpreter.createWithHandle(handle);
+	const tomin = await TominFactory.createFromEnv({
+		cache: opts.cache,
+		source: opts.source,
+		verbose: opts.verbose,
+	});
 	try {
 		let value: unknown;
 		try {
-			value = await interpreter.interpret(parsed.tree);
+			value = await tomin.run(script);
 		} catch (err) {
 			// A runtime (interpreter) error in `--json` mode belongs in the JSON
 			// payload so a programmatic caller gets a parseable `{ error }` on
@@ -144,10 +143,9 @@ async function runScript(
 				value instanceof Portfolio &&
 				value.topLevelHoldings().length > 0
 			) {
-				(json as Record<string, unknown>).backtest = await backtestPortfolio(
+				(json as Record<string, unknown>).backtest = await tomin.backtest(
 					value,
-					handle.resolver,
-					opts,
+					{ benchmark: opts.benchmark },
 				);
 			}
 			console.log(JSON.stringify(json, null, 2));
@@ -164,11 +162,10 @@ async function runScript(
 			value instanceof Portfolio &&
 			value.topLevelHoldings().length > 0
 		) {
-			console.log(await chartPortfolio(value, handle.resolver, opts));
+			console.log(await chartPortfolio(value, tomin, opts));
 		}
 	} finally {
-		handle.flush();
-		handle.close();
+		tomin.close();
 	}
 }
 
@@ -778,49 +775,16 @@ type ChartOptions = {
 
 type BacktestOptions = RunOptions & ChartOptions & { json: boolean };
 
-// Resolver type without naming a new import: whatever createResolverHandle hands
-// back as `.resolver` (also what the back-test calculators take).
-type Resolver = Awaited<ReturnType<typeof createResolverHandle>>["resolver"];
-
-// Back-test a portfolio's basket into a BacktestResult. Given a portfolio and the
-// resolver that priced it, the calculator reuses the resolver for raw price series
-// (bypassing the interpreter's hydration, as it wants bare numbers), then an
-// optional benchmark is overlaid: priced on its own as a single-name back-test,
-// clipped to the shared window and renormalized to 1.0 at the common start so the
-// lines are comparable. Plain data so a caller can render it or emit it as JSON.
-// See NaiveBacktestCalculator.
-async function backtestPortfolio(
-	portfolio: Portfolio,
-	resolver: Resolver,
-	opts: ChartOptions,
-): Promise<BacktestResult> {
-	const result = await new BacktestCalculator(resolver).run(portfolio);
-
-	if (opts.benchmark && result.curve.length > 0) {
-		const bench = await new NaiveBacktestCalculator(resolver).run([
-			new Position(opts.benchmark, new Percentage(100)),
-		]);
-		if (bench.curve.length > 0) {
-			const [curve, benchCurve] = alignCurves(result.curve, bench.curve);
-			if (curve.length > 0 && benchCurve.length > 0) {
-				result.curve = curve;
-				result.benchmark = { label: opts.benchmark, curve: benchCurve };
-			}
-		}
-	}
-
-	return result;
-}
-
-// Back-test a portfolio and render its equity curve as a terminal chart. `run` and
-// `backtest` both feed a portfolio through here so the chart is identical. See
-// TerminalBacktestRenderer.
+// Back-test a portfolio and render its equity curve as a terminal chart. `run`
+// and `backtest` both feed a portfolio through here so the chart is
+// identical. The benchmark overlay (if any) is Tomin.backtest's job; this
+// just renders whatever it returns. See TerminalBacktestRenderer.
 async function chartPortfolio(
 	portfolio: Portfolio,
-	resolver: Resolver,
+	tomin: Tomin,
 	opts: ChartOptions,
 ): Promise<string> {
-	const result = await backtestPortfolio(portfolio, resolver, opts);
+	const result = await tomin.backtest(portfolio, { benchmark: opts.benchmark });
 	const renderer = new TerminalBacktestRenderer({
 		width: opts.width,
 		height: opts.height,
@@ -829,50 +793,32 @@ async function chartPortfolio(
 }
 
 // Interpret a script down to a Portfolio, then chart its back-tested equity curve
-// in the terminal. One resolver backs both halves: the interpreter resolves the
-// script's facts, and chartPortfolio reuses it for the raw price series.
+// in the terminal. One Tomin backs both halves: it resolves the script's facts,
+// and chartPortfolio reuses its resolver for the raw price series.
 async function cmdBacktest(file: string, opts: BacktestOptions): Promise<void> {
 	const script = readFileSync(file, "utf8");
 	const parsed = parse(script.endsWith("\n") ? script : script + "\n");
 	failOnParseErrors(parsed, script, file);
 
-	const handle = await createResolverHandle(opts.cache, opts.source, opts.verbose);
-	const interpreter = await Interpreter.createWithHandle(handle);
+	const tomin = await TominFactory.createFromEnv({
+		cache: opts.cache,
+		source: opts.source,
+		verbose: opts.verbose,
+	});
 	try {
-		const value = await interpreter.interpret(parsed.tree);
+		const value = await tomin.run(script);
 		if (!(value instanceof Portfolio) || value.topLevelHoldings().length === 0) {
 			fail("script did not evaluate to a portfolio with holdings to back-test");
 		}
 		if (opts.json) {
-			const result = await backtestPortfolio(value, handle.resolver, opts);
+			const result = await tomin.backtest(value, { benchmark: opts.benchmark });
 			console.log(JSON.stringify(result, null, 2));
 		} else {
-			console.log(await chartPortfolio(value, handle.resolver, opts));
+			console.log(await chartPortfolio(value, tomin, opts));
 		}
 	} finally {
-		handle.flush();
-		handle.close();
+		tomin.close();
 	}
-}
-
-// Clip two equity curves to the date range they share and renormalize each to 1.0
-// at the common start, so an overlay begins both lines at the same point on the
-// same x-axis and reflects performance over the identical window. ISO dates
-// compare lexicographically, so plain string comparison orders them.
-function alignCurves(a: CurvePoint[], b: CurvePoint[]): [CurvePoint[], CurvePoint[]] {
-	const start = a[0].date > b[0].date ? a[0].date : b[0].date;
-	const aEnd = a[a.length - 1].date;
-	const bEnd = b[b.length - 1].date;
-	const end = aEnd < bEnd ? aEnd : bEnd;
-
-	const clip = (curve: CurvePoint[]): CurvePoint[] => {
-		const window = curve.filter((p) => p.date >= start && p.date <= end);
-		if (window.length === 0) return window;
-		const base = window[0].value;
-		return window.map((p) => ({ date: p.date, value: divideBars(p.value, base) }));
-	};
-
-	return [clip(a), clip(b)];
 }
 
 // ---- output helpers ----

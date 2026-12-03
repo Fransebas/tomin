@@ -71,7 +71,9 @@ export interface BacktestOptions {
 type Resolver = TickerResolverImp;
 
 export class Tomin {
-	private constructor(
+	// Not private: TominFactory (the facade's construction front doors) builds
+	// a Tomin directly from a handle + interpreter it has already assembled.
+	constructor(
 		private readonly handle: ResolverHandle,
 		private readonly interpreter: Interpreter,
 	) {}

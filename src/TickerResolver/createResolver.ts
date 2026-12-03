@@ -1,4 +1,5 @@
 import { createProvider } from "./providers/index.js";
+import type { ConfigSource } from "./providers/config/ConfigSource.js";
 import type { TickerDataProvider } from "./TickerDataProvider.js";
 import { AllTickerMetricKey, isTickersQuery } from "./models.js";
 import { createSqlCache } from "./sqlite/engines/sqlCacheFactory.js";
@@ -19,14 +20,28 @@ export type ResolverHandle = {
 // apart from TickerResolver.ts on purpose — the cache opener needs node:fs,
 // and the resolver itself stays platform-neutral.
 //
-// Throws before touching the cache if the source is unknown or its API key
-// is missing (see createProvider).
+// `config` is where createProvider reads the source's API key(s) from;
+// defaults to the environment (see createProvider). Throws before touching
+// the cache if the source is unknown or its key is missing.
 export async function createTickerResolver(
 	cachePath: string,
 	source: string,
 	verbose = false,
+	config?: ConfigSource,
 ): Promise<ResolverHandle> {
-	const provider = createProvider(source, verbose);
+	const provider = createProvider(source, verbose, config);
+	return openResolver(cachePath, provider);
+}
+
+// The provider-direct primitive createTickerResolver is built on: open the
+// cache tier and pair it with a provider the caller already has in hand — no
+// source string, no createProvider, no API keys to name. For a caller
+// (TominFactory.createWithProviders) who built their own TickerDataProvider
+// instance(s) and just wants the cache stack around it.
+export async function openResolver(
+	cachePath: string,
+	provider: TickerDataProvider,
+): Promise<ResolverHandle> {
 	const { cache, flush, close } = await createSqlCache(cachePath);
 	return { resolver: new TickerResolverImp(provider, cache), flush, close };
 }
