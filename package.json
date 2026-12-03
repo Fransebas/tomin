@@ -1,5 +1,5 @@
 {
-  "name": "tomin",
+  "name": "tomin-script",
   "version": "1.0.0",
   "description": "PortfolioScript: a DSL for describing ETF/portfolio allocation strategies, with an ANTLR4 grammar and a TypeScript interpreter.",
   "license": "SEE LICENSE IN LICENSE",
@@ -28,12 +28,14 @@
     "dist"
   ],
   "bin": {
-    "tomin": "./dist/cli.js"
+    "tomin": "dist/cli.js"
   },
   "scripts": {
     "antlr": "java -jar antlr-4.13.2-complete.jar -Dlanguage=TypeScript -visitor -o ./src/generated PortfolioScript.g4",
     "build": "rm -rf dist && tsup && npm run build:bin",
     "prepare": "npm run build",
+    "preversion": "npm test",
+    "postversion": "git push && git push --follow-tags",
     "clean": "rm -rf ./src/generated",
     "start": "tsx src/main.ts",
     "cli": "tsx src/cli.ts",
