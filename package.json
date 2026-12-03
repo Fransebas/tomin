@@ -35,7 +35,7 @@
     "build": "rm -rf dist && tsup && npm run build:bin",
     "prepare": "npm run build",
     "preversion": "npm test",
-    "postversion": "git push && git push --follow-tags",
+    "postversion": "git push && git push --follow-tags && npm publish",
     "clean": "rm -rf ./src/generated",
     "start": "tsx src/main.ts",
     "cli": "tsx src/cli.ts",
