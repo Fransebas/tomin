@@ -1,6 +1,6 @@
 {
   "name": "tomin-script",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "PortfolioScript: a DSL for describing ETF/portfolio allocation strategies, with an ANTLR4 grammar and a TypeScript interpreter.",
   "license": "SEE LICENSE IN LICENSE",
   "repository": {
