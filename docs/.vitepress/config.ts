@@ -3,6 +3,7 @@ import { defineConfig } from "vitepress";
 export default defineConfig({
 	title: "Tomin",
 	description: "PortfolioScript: a DSL for ETF/portfolio allocation strategies",
+	base: "/tomin/",
 	cleanUrls: true,
 	// The product UI (../web) has no dark variant, so there's no dark palette
 	// to port — keep the docs light-only to match rather than invent one.
