@@ -86,6 +86,26 @@ export interface CreateWithProvidersOptions {
 	providers: ProviderRoutes;
 }
 
+// Every option `createFromConfig` can carry, as plain JSON — no provider
+// instances, since those can't round-trip through a config file.
+export interface TominConfig {
+	/** SQLite cache file for the resolver. Default `"cache.sqlite"`. */
+	cache?: string;
+	/**
+	 * A registered source name, or a `routed:` string combining several (see
+	 * createProvider). Default `"routed:market=alpaca,default=alphavantage"`.
+	 */
+	source?: string;
+	/** Verbose provider logging. Default `false`. */
+	verbose?: boolean;
+	/**
+	 * The settings `source` needs (API keys, etc.). Omit to read them from the
+	 * environment instead (shell-exported vars plus a project-root `.env`),
+	 * same as `createFromEnv`.
+	 */
+	settings?: Record<string, string>;
+}
+
 export class TominFactory {
 	/**
 	 * Build a Tomin from a named source, configured entirely from the
@@ -164,6 +184,36 @@ export class TominFactory {
 		const { openResolver } = await import("./TickerResolver/createResolver.js");
 		const handle = await openResolver(opts.cache ?? "cache.sqlite", provider);
 		return TominFactory.fromHandle(handle);
+	}
+
+	/**
+	 * Build a Tomin from a single JSON config — either an already-parsed
+	 * `TominConfig` object or a path to a JSON file holding one. Mirrors how
+	 * Firebase's `cert()`/`initializeApp()` accept either a config object or a
+	 * path to one: pass `settings` explicitly to configure it directly (like
+	 * `createWithSettings`), or omit it to fall back to the environment (like
+	 * `createFromEnv`).
+	 */
+	static async createFromConfig(config: TominConfig | string): Promise<Tomin> {
+		const resolved = typeof config === "string" ? await TominFactory.readConfigFile(config) : config;
+		return resolved.settings
+			? TominFactory.createWithSettings({
+					cache: resolved.cache,
+					source: resolved.source,
+					verbose: resolved.verbose,
+					settings: resolved.settings,
+				})
+			: TominFactory.createFromEnv({
+					cache: resolved.cache,
+					source: resolved.source,
+					verbose: resolved.verbose,
+				});
+	}
+
+	private static async readConfigFile(path: string): Promise<TominConfig> {
+		const { readFile } = await import("node:fs/promises");
+		const contents = await readFile(path, "utf8");
+		return JSON.parse(contents) as TominConfig;
 	}
 
 	/**
