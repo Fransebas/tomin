@@ -1,9 +1,9 @@
 # CLI reference
 
-Installing `tomin` gives you a `tomin` binary (run it as `tomin <command>`, or
-`npx tomin <command>` without a global install) — see the [install status
-note](/guide/getting-started#install) before trying that. All examples below
-use `tomin`; inside this repo itself the same commands run via
+Installing `tomin-script` (see [Install](/guide/getting-started#install))
+gives you a `tomin` binary — run it as `tomin <command>` after a global
+install, or `npx tomin-script <command>` without one. All examples below use
+`tomin`; inside this repo itself the same commands run via
 `npm run cli -- <command>`.
 
 Every command has `--help`; several also print extended usage with examples —

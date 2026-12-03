@@ -1,27 +1,31 @@
 # Tomin
 
 A DSL (PortfolioScript) for describing ETF/portfolio allocation strategies, with
-an ANTLR4 grammar and a TypeScript interpreter. Ships two entry points:
+an ANTLR4 grammar and a TypeScript interpreter. Published on npm as
+**`tomin-script`** (the `tomin` name was already taken). Ships two entry points:
 
-- **`tomin`** — the Node build. Full data layer, including the local history
-  DB provider (`node:sqlite`) and the vendor API providers.
-- **`tomin/web`** — the browser build. The data layer is browser-safe: an
+- **`tomin-script`** — the Node build. Full data layer, including the local
+  history DB provider (`node:sqlite`) and the vendor API providers.
+- **`tomin-script/web`** — the browser build. The data layer is browser-safe: an
   OPFS-backed sqlite-wasm cache plus a `WebDataProvider` that proxies to your
   own backend instead of holding vendor API keys.
+
+Installing it also gives you a `tomin` CLI binary (the package's `bin` entry
+keeps the shorter name even though the npm package is `tomin-script`).
 
 ## Install
 
 ```sh
-npm install tomin
+npm install tomin-script
 ```
 
 ### Browser usage requires `@sqlite.org/sqlite-wasm`
 
-The web build (`tomin/web`) stores its ticker cache in the browser via
+The web build (`tomin-script/web`) stores its ticker cache in the browser via
 [`@sqlite.org/sqlite-wasm`](https://www.npmjs.com/package/@sqlite.org/sqlite-wasm).
 It is declared as an **optional peer dependency** — Node-only consumers don't
-need it, but if you import `tomin/web` you must install it yourself so your
-app controls the version and how the WASM asset is bundled:
+need it, but if you import `tomin-script/web` you must install it yourself so
+your app controls the version and how the WASM asset is bundled:
 
 ```sh
 npm install @sqlite.org/sqlite-wasm
@@ -79,14 +83,14 @@ module.exports = {
 
 ```ts
 // Browser
-import { createWebTomin } from "tomin/web";
+import { createWebTomin } from "tomin-script/web";
 
 const etf = await createWebTomin({ /* WebDataProvider options */ });
 ```
 
 ```ts
 // Node
-import { Tomin } from "tomin";
+import { Tomin } from "tomin-script";
 
 const etf = await Tomin.create(/* resolver options */);
 ```

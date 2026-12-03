@@ -6,13 +6,22 @@ binary, or embedded in your own Node or browser app.
 
 ## Install
 
-::: warning WIP — npm package not published yet
-`tomin` hasn't shipped to npm under this name yet (the package isn't
-published, and the `tomin` name may already be taken), so `npm install tomin`
-below isn't live yet. Until it is, use one of the two options below instead.
-:::
+Published on npm as **`tomin-script`** (the plain `tomin` name was already
+taken):
 
-### Option 1: download the CLI binary
+```sh
+npm install tomin-script
+```
+
+This gives you the `tomin` CLI binary (the package's `bin` entry keeps the
+shorter name) plus the `tomin-script` / `tomin-script/web` library entry
+points, in one step. For one-off use without installing, run it via `npx`:
+
+```sh
+npx tomin-script run my-portfolio.ps
+```
+
+### Alternative: download the CLI binary
 
 Standalone, self-contained binaries (no Node install required) are published
 for each release:
@@ -23,7 +32,7 @@ Pick the one for your platform (`tomin-linux-x64`, `tomin-darwin-arm64`,
 `tomin-windows-x64.exe`, …), make it executable, and run it as `tomin <command>`
 everywhere this guide says `tomin`.
 
-### Option 2: run from a checkout of this repo
+### Alternative: run from a checkout of this repo
 
 ```sh
 git clone https://github.com/Fransebas/tomin.git
@@ -32,16 +41,7 @@ npm install
 ```
 
 Then run everything in this guide via `npm run cli -- <command>` instead of
-`tomin <command>` / `npx tomin <command>` — e.g. `npm run cli -- run my-portfolio.ps`.
-
-### Once published
-
-```sh
-npm install tomin
-```
-
-will give you the `tomin` CLI binary and the `tomin` / `tomin/web` library
-entry points in one step.
+`tomin <command>` / `npx tomin-script <command>` — e.g. `npm run cli -- run my-portfolio.ps`.
 
 ## Your first script
 
@@ -61,7 +61,7 @@ its result — here, the finished portfolio.
 Run it:
 
 ```sh
-npx tomin run my-portfolio.ps
+npx tomin-script run my-portfolio.ps
 ```
 
 This prints the resolved holdings and — for a non-empty portfolio — a
@@ -71,7 +71,7 @@ You can also check a script for syntax errors without touching the network or
 a ticker database at all:
 
 ```sh
-npx tomin compile my-portfolio.ps
+npx tomin-script compile my-portfolio.ps
 ```
 
 See the [CLI reference](/guide/cli) for every command, and the

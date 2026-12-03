@@ -1,22 +1,18 @@
 # Embedding Tomin
 
-Use `tomin` as a library when you want to run PortfolioScript from your own
-app instead of the CLI. There are two entry points:
+Use `tomin-script` as a library when you want to run PortfolioScript from your
+own app instead of the CLI. There are two entry points:
 
-- **`tomin`** — the Node build. Full data layer, including the local history
-  DB provider and the vendor API providers.
-- **`tomin/web`** — the browser build. The data layer is browser-safe: an
+- **`tomin-script`** — the Node build. Full data layer, including the local
+  history DB provider and the vendor API providers.
+- **`tomin-script/web`** — the browser build. The data layer is browser-safe: an
   OPFS-backed sqlite-wasm cache plus a `WebDataProvider` that proxies to your
   own backend instead of holding vendor API keys in the client.
 
-::: warning WIP
-Not published yet. `tomin` hasn't shipped to npm under this name yet (the
-package isn't published, and the `tomin` name may already be taken) — the
-install command below is the intended shape, not something you can run today.
-:::
+Published on npm as `tomin-script` (the plain `tomin` name was already taken):
 
 ```sh
-npm install tomin
+npm install tomin-script
 ```
 
 The web build additionally needs `@sqlite.org/sqlite-wasm` (an optional peer
@@ -34,7 +30,7 @@ data), but every method returns plain data instead of printing or exiting.
 ### Node
 
 ```ts
-import { Tomin } from "tomin";
+import { Tomin } from "tomin-script";
 
 const tomin = await Tomin.create({
   cache: "cache.sqlite",                             // default
@@ -52,7 +48,7 @@ tomin.close(); // flushes and releases the cache when you're done
 ### Browser
 
 ```ts
-import { createWebTomin } from "tomin/web";
+import { createWebTomin } from "tomin-script/web";
 
 const tomin = await createWebTomin({
   // WebDataProvider options — proxy requests to your own backend
